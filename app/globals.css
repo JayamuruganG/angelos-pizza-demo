@@ -58,8 +58,6 @@ img { display: block; max-width: 100%; }
 .site-header nav a:is(:hover, [aria-current]) { color: var(--brand-hover); }
 .site-header nav a[aria-current]::after { position: absolute; content: ''; height: 2px; background: var(--brand); bottom: 0; left: 0; right: 0; }
 .header-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.header-location { color: var(--ink); }
-.header-location svg { color: var(--brand); }
 .bag-button { min-width: 90px; }
 .bag-button b { display: grid; place-items: center; min-width: 20px; min-height: 20px; border-radius: 50%; background: #ffffff2a; padding: 1px 3px; font-size: 10px; }
 .hero { overflow: hidden; background: var(--cream); }
@@ -84,7 +82,6 @@ img { display: block; max-width: 100%; }
 .collection-location strong { font-weight: 750; }
 .collection-icon { display: grid; place-items: center; border-radius: 8px; width: 37px; height: 37px; color: var(--brand); background: var(--soft-red); flex: none; }
 .collection-time { color: var(--muted); font-size: 13px; }
-.change-branch { color: var(--brand-hover); }
 .menu-section { padding-block: 50px 62px; scroll-margin-top: 14px; }
 .menu-page { min-height: 70vh; padding-top: 59px; }
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 23px; }
@@ -135,13 +132,8 @@ img { display: block; max-width: 100%; }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 16px; }
 .dialog-head h2 { font: 700 30px/1.1 var(--display); letter-spacing: -.04em; }
 .icon-button { width: 38px; min-height: 38px; padding: 0; }
-.branch-options { display: grid; margin-top: 18px; gap: 10px; }
-.branch-option { text-align: left; border: 1px solid var(--line); border-radius: 8px; display: flex; align-items: center; gap: 13px; padding: 15px; }
-.branch-option > span { flex: 1; }
-.branch-option svg { color: var(--brand); flex: none; }
-.branch-option small, .pickup-note small, .bag-line small, .setting-item small, .summary-line small { display: block; color: var(--muted); }
-.branch-option:hover, .branch-option.chosen, .pickup-note { background: #f9eee4; }
-.branch-option.chosen { border-color: #d2a190; }
+.pickup-note small, .bag-line small, .setting-item small, .summary-line small { display: block; color: var(--muted); }
+.pickup-note { background: #f9eee4; }
 .pickup-note { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 8px; }
 .checkout-instructions { margin-top: 12px; }
 .pickup-note > div { flex: 1; }
@@ -264,7 +256,6 @@ th { background: #f8eee4; color: var(--muted); font-weight: 750; }
 .terminal-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .terminal-heading .eyebrow { margin-top: 15px; }
 .terminal-heading p:last-child { margin-top: 8px; }
-.terminal-branch { max-width: 250px; margin: 15px auto; }
 .terminal-device { background: #282523; color: #ece3db; width: min(100%, 440px); margin: 26px auto 15px; padding: 13px; border-radius: 27px; box-shadow: 0 15px 38px #291a1b39, inset 0 0 0 2px #ffffff11; }
 .terminal-bezel { display: flex; align-items: center; gap: 6px; padding: 5px 8px 10px; font-size: 11px; letter-spacing: .13em; font-weight: 750; }
 .terminal-bezel span { margin-left: auto; color: #d8bfa9; font-size: 9px; }
@@ -290,8 +281,6 @@ th { background: #f8eee4; color: var(--muted); font-weight: 750; }
 @media (min-width: 1450px) { .hero-inner { min-height: 542px; } }
 @media (max-width: 1000px) {
   .wrap { width: calc(100% - 65px); }
-  .header-location span { display: none; }
-  .header-location { padding: 0 9px; }
   .hero-inner { min-height: 430px; }
   .hero h1 { font-size: clamp(52px, 7.4vw, 83px); }
   .hero-image { border-radius: 95px 95px 12px 12px; }
@@ -350,7 +339,6 @@ th { background: #f8eee4; color: var(--muted); font-weight: 750; }
   .bag-button { min-width: 0; padding-inline: 8px; }
   .hero-actions { gap: 6px; }
   .hero-actions .button { padding-inline: 9px; }
-  .change-branch { padding-inline: 4px; font-size: 11px; }
   .collection-location strong { font-size: 13px; }
   .product-info h3 { font-size: 19px; }
 }

@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Check, Plus, Search, UserPlus } from 'lucide-react';
-import { categories } from '@/shared/seed.mjs';
+import { categories, pickupBranch } from '@/shared/seed.mjs';
 import type { Branch, Product, Staff } from '@/shared/types';
 import { api, body, message, money } from './platform';
 import { Button } from './ui/button';
@@ -11,13 +11,12 @@ type Context = { branches: Branch[]; token: string; reload: () => Promise<void> 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function MenuManager({ branches, products, token, reload }: Context & { products: Product[] }) {
-  const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState('');
   const [savingNewItem, setSavingNewItem] = useState(false);
-  const branch = selected || branches[0]?.id || '';
+  const locationName = branches[0]?.name ?? pickupBranch.name;
 
   async function addItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,7 +28,7 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       const item = await api<Product>('/ops/products', { method: 'POST', body: body(menuItemDetails(form)) }, token);
       setQuery(item.name);
       setAdding(false);
-      setAnnouncement(`${item.name} added to the menu at all branches.`);
+      setAnnouncement(`${item.name} added to the menu at ${locationName}.`);
       await reload();
     } catch (problem) {
       setAddError(message(problem));
@@ -43,9 +42,9 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       <h2>Menu items</h2>
       <Button onClick={() => { setAddError(''); setAdding(true); }} disabled={adding}><Plus size={17} /> Add menu item</Button>
     </div>
-    <p className="muted">Set prices and availability by branch. Editing item details or deleting an item applies to all branches.</p>
+    <p className="muted">Manage menu prices and availability for pickup at {locationName}.</p>
     {adding && <form className="order-form staff-editor" aria-label="New menu item" onSubmit={addItem}>
-      <p className="muted">New items are available at all branches. You can change availability for each branch after saving.</p>
+      <p className="muted">New items are available for pickup at {locationName}. You can change availability after saving.</p>
       <MenuItemFields />
       {addError && <p role="alert" className="form-error">{addError}</p>}
       <div className="order-actions">
@@ -54,12 +53,11 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       </div>
     </form>}
     <div className="ops-filters">
-      <label className="field">Branch<select value={branch} onChange={(event) => setSelected(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
       <label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Menu item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label>
     </div>
     <p role="status" className="saved">{announcement}</p>
     <div className="settings-list">{products.filter((entry) => entry.name.toLowerCase().includes(query.trim().toLowerCase())).map((item) =>
-      <MenuRow key={`${item.id}:${branch}`} item={item} branch={branch} token={token} reload={reload} announce={setAnnouncement} />
+      <MenuRow key={item.id} item={item} token={token} reload={reload} announce={setAnnouncement} />
     )}</div>
   </section>;
 }
@@ -80,13 +78,13 @@ function MenuItemFields({ item }: { item?: Product }) {
   </>;
 }
 
-function MenuRow({ item, branch, token, reload, announce }: { item: Product; branch: string; token: string; reload: () => Promise<void>; announce: (message: string) => void }) {
+function MenuRow({ item, token, reload, announce }: { item: Product; token: string; reload: () => Promise<void>; announce: (message: string) => void }) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const rule = item.overrides?.[branch];
+  const rule = item.overrides?.[pickupBranch.id];
   async function changeDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -104,7 +102,7 @@ function MenuRow({ item, branch, token, reload, announce }: { item: Product; bra
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/ops/products/${item.id}`, { method: 'DELETE' }, token);
-      announce(`${item.name} removed from all branches.`);
+      announce(`${item.name} removed from the menu.`);
       await reload();
     } catch (problem) { setError(message(problem)); }
     finally { setBusy(false); }
@@ -115,7 +113,7 @@ function MenuRow({ item, branch, token, reload, announce }: { item: Product; bra
     const raw = form.get('price');
     setBusy(true); setError(''); setNotice('');
     try {
-      await api(`/ops/products/${item.id}`, { method: 'PATCH', body: body({ branchId: branch, available: form.has('available'), price: raw ? Math.round(Number(raw) * 100) : undefined }) }, token);
+      await api(`/ops/products/${item.id}`, { method: 'PATCH', body: body({ branchId: pickupBranch.id, available: form.has('available'), price: raw ? Math.round(Number(raw) * 100) : undefined }) }, token);
       setNotice('Saved');
       await reload();
     } catch (problem) { setError(message(problem)); }
@@ -126,7 +124,7 @@ function MenuRow({ item, branch, token, reload, announce }: { item: Product; bra
     <div className="setting-item"><img src={item.image} alt="" /><div><strong>{item.name}</strong><small>{categories.find(({ id }) => id === item.category)?.short} · Base {money(item.price)}</small></div></div>
     <label className="field inline-price"><span>Override €</span><input name="price" type="number" min="0.01" max="500" step="0.01" placeholder={`${item.price / 100}`} defaultValue={rule?.price === undefined ? '' : (rule.price / 100).toFixed(2)} /></label>
     <label className="check-field"><input type="checkbox" name="available" defaultChecked={rule?.available ?? true} /> Available</label>
-    <Button variant="outline" disabled={busy || !branch} type="submit">Save</Button>
+    <Button variant="outline" disabled={busy} type="submit">Save</Button>
     </form>
     <div className="order-actions">
       <Button variant="outline" disabled={busy} onClick={() => { setEditing(!editing); setConfirmDelete(false); setError(''); }} aria-label={`Edit ${item.name}`}>{editing ? 'Close editor' : 'Edit item'}</Button>
@@ -137,7 +135,7 @@ function MenuRow({ item, branch, token, reload, announce }: { item: Product; bra
       <Button disabled={busy} type="submit">Save item</Button>
     </form>}
     {confirmDelete && <div className="staff-editor">
-      <p>Delete {item.name} from every branch? Existing orders keep their original items.</p>
+      <p>Remove {item.name} from the pickup menu? Existing orders keep their original items.</p>
       <div className="order-actions"><Button disabled={busy} onClick={removeItem}>Delete from menu</Button><Button disabled={busy} variant="outline" onClick={() => setConfirmDelete(false)}>Cancel</Button></div>
     </div>}
     {notice && <span role="status" className="saved"><Check size={15} /> {notice}</span>}
@@ -207,10 +205,9 @@ export function StaffManager({ branches, staff, userId, token, reload }: Context
 
 function StaffEditor({ person, branches, token, reload, close }: Context & { person?: Staff; close: () => void }) {
   const [role, setRole] = useState<Staff['role']>(person?.role ?? 'staff');
-  const [branch, setBranch] = useState(person?.branchId ?? branches[0]?.id ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const terminalId = branches.find(({ id }) => id === branch)?.terminal;
+  const location = branches[0];
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -218,8 +215,8 @@ function StaffEditor({ person, branches, token, reload, close }: Context & { per
     try {
       await api(`/ops/staff${person ? `/${person.id}` : ''}`, { method: person ? 'PATCH' : 'POST', body: body({
         name: data.get('name'), username: data.get('username') || undefined, password: data.get('password') || undefined,
-        active: data.has('active'), role, branchId: role === 'admin' ? undefined : branch,
-        terminalId: role === 'terminal' ? terminalId : undefined,
+        active: data.has('active'), role, branchId: role === 'admin' ? undefined : pickupBranch.id,
+        terminalId: role === 'terminal' ? location?.terminal : undefined,
       }) }, token);
       await reload();
       close();
@@ -233,8 +230,8 @@ function StaffEditor({ person, branches, token, reload, close }: Context & { per
       {!person && <label className="field">Username<input name="username" required minLength={3} /></label>}
       <label className="field">{person ? 'New password (optional)' : 'Password'}<input name="password" type="password" minLength={12} autoComplete="new-password" required={!person} /></label>
       <label className="field">Role<select value={role} onChange={(event) => setRole(event.target.value as Staff['role'])}><option value="staff">Staff</option><option value="terminal">Terminal</option><option value="admin">Administrator</option></select></label>
-      {role !== 'admin' && <label className="field">Branch<select value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-      {role === 'terminal' && <label className="field">Terminal ID<input readOnly value={terminalId ?? ''} /></label>}
+      {role !== 'admin' && <label className="field">Pickup location<input readOnly value={location?.name ?? pickupBranch.name} /></label>}
+      {role === 'terminal' && <label className="field">Terminal ID<input readOnly value={location?.terminal ?? ''} /></label>}
     </div>
     <label className="check-field"><input type="checkbox" name="active" defaultChecked={person?.active ?? true} /> Active account</label>
     {error && <p role="alert" className="form-error">{error}</p>}

@@ -25,8 +25,10 @@ export const transitions = {
   rejected: [],
 };
 
-export const branches = [
-  { id: 'phoenix', name: 'Phoenix Yard Market', address: '39 O’Connell Street, Waterford, X91 CDC7, Ireland', collectionEnabled: true, leadMinutes: 20, hours: {}, terminal: 'DX-PHOENIX-01' },
+export const pickupBranch = { id: 'phoenix', name: 'Phoenix Yard Market', address: '39 O’Connell Street, Waterford, X91 CDC7, Ireland', collectionEnabled: true, leadMinutes: 20, hours: {}, terminal: 'DX-PHOENIX-01' };
+
+export const trackingBranches = [
+  pickupBranch,
   { id: 'ardkeen', name: 'Ardkeen Shopping Centre', address: 'Dunmore Road, Waterford, X91 HP9W, Ireland', collectionEnabled: true, leadMinutes: 20, hours: {}, terminal: 'DX-ARDKEEN-01' },
 ];
 

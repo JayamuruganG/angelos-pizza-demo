@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
-import { branches as seedBranches, categories, products as seedProducts } from '@/shared/seed.mjs';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
+import { pickupBranch, categories, products as seedProducts } from '@/shared/seed.mjs';
 import type { Branch, Order, Product } from '@/shared/types';
 import { api, body, clock, connect, message, money } from './platform';
 import { Footer, Header } from './chrome';
@@ -14,7 +14,7 @@ type Line = { id: string; variant?: string; quantity: number };
 type Receipt = { order: Order; trackingToken: string };
 type PaymentStep = { checkoutId: string; paymentToken: string; total: number; branchId: string };
 type PickupDetails = { name?: string; phone?: string; email?: string; note?: string };
-type Panel = 'branch' | 'bag' | 'checkout' | 'product' | null;
+type Panel = 'bag' | 'checkout' | 'product' | null;
 const icons = [Pizza, Pizza, Pizza, Soup, IceCreamBowl, CupSoda];
 const preferred = ['slices-margherita', 'slices-pepperoni', 'slices-meat-eater', 'slices-pesto-spud'];
 const cartKey = (line: Line) => `${line.id}:${line.variant ?? ''}`;
@@ -43,8 +43,7 @@ export function Dialog({ label, children, onClose, drawer = false }: {
 }
 
 export function Storefront({ home }: { home: boolean }) {
-  const [catalog, setCatalog] = useState<Catalog>({ branches: seedBranches as Branch[], products: seedProducts as Product[] });
-  const [branch, setBranch] = useState('phoenix');
+  const [catalog, setCatalog] = useState<Catalog>({ branches: [pickupBranch], products: seedProducts as Product[] });
   const [cart, setCart] = useState<Line[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [filter, setFilter] = useState('slices');
@@ -54,7 +53,7 @@ export function Storefront({ home }: { home: boolean }) {
   const [variant, setVariant] = useState('');
   const [notice, setNotice] = useState('');
   const [catalogError, setCatalogError] = useState('');
-  const [catalogBranch, setCatalogBranch] = useState('');
+  const [catalogReady, setCatalogReady] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -67,10 +66,7 @@ export function Storefront({ home }: { home: boolean }) {
   useEffect(() => {
     try {
       const stored = JSON.parse(localStorage.getItem('angelos-cart') ?? 'null');
-      if (stored && seedBranches.some(({ id }) => id === stored.branch)) {
-        setBranch(stored.branch);
-        if (Array.isArray(stored.lines)) setCart(stored.lines);
-      }
+      if (Array.isArray(stored?.lines)) setCart(stored.lines);
       const initial = new URLSearchParams(window.location.search).get('category');
       if (initial && categories.some(({ id }) => id === initial)) setFilter(initial);
     } catch {}
@@ -79,8 +75,8 @@ export function Storefront({ home }: { home: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (hydrated) localStorage.setItem('angelos-cart', JSON.stringify({ branch, lines: cart }));
-  }, [cart, branch, hydrated]);
+    if (hydrated) localStorage.setItem('angelos-cart', JSON.stringify({ branch: pickupBranch.id, lines: cart }));
+  }, [cart, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -88,10 +84,10 @@ export function Storefront({ home }: { home: boolean }) {
     let latest = 0;
     const load = () => {
       const request = ++latest;
-      api<Catalog>(`/catalog?branch=${encodeURIComponent(branch)}`).then((data) => {
+      api<Catalog>('/catalog').then((data) => {
         if (current && request === latest) {
           setCatalog(data);
-          setCatalogBranch(branch);
+          setCatalogReady(true);
           setCatalogError('');
         }
       }).catch(() => {
@@ -103,13 +99,13 @@ export function Storefront({ home }: { home: boolean }) {
     socket.on('catalog:changed', load);
     load();
     return () => { current = false; socket.disconnect(); };
-  }, [branch, hydrated]);
+  }, [hydrated]);
 
-  const location = catalog.branches.find(({ id }) => id === branch) ?? catalog.branches[0];
+  const location = catalog.branches.find(({ id }) => id === pickupBranch.id) ?? pickupBranch;
   const bag = cart.map((line) => ({ ...line, product: catalog.products.find(({ id }) => id === line.id) }));
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = bag.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
-  const waitingForMenu = catalogBranch !== branch;
+  const waitingForMenu = !catalogReady;
   const unavailable = bag.some((line) => !line.product || line.product.available === false);
   const term = query.trim().toLowerCase();
   const matching = catalog.products.filter((item) => term ? item.name.toLowerCase().includes(term) : item.category === filter);
@@ -160,7 +156,7 @@ export function Storefront({ home }: { home: boolean }) {
     const details = Object.fromEntries([...input].filter(([, value]) => String(value).trim())) as PickupDetails;
     setPickup(details);
     const payload = body({
-      branchId: branch, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
+      branchId: pickupBranch.id, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
       customer: details, paymentMethod: 'demo', quotedTotal: total,
     });
     try {
@@ -219,7 +215,7 @@ export function Storefront({ home }: { home: boolean }) {
   }
 
   return <>
-    <Header active={home ? 'home' : 'menu'} count={count} bag={() => setPanel('bag')} branch={branch === 'phoenix' ? 'Phoenix Yard' : 'Ardkeen'} location={() => setPanel('branch')} />
+    <Header active={home ? 'home' : 'menu'} count={count} bag={() => setPanel('bag')} />
     <main id="main">
       {home && <>
         <section className="hero">
@@ -227,10 +223,10 @@ export function Storefront({ home }: { home: boolean }) {
             <div className="hero-copy">
               <p className="eyebrow"><span /> ROMAN PIZZA IN WATERFORD</p>
               <h1>A little slice<br /><em>of heaven.</em></h1>
-              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Order as a guest and pick up at Phoenix Yard Market or Ardkeen Shopping Centre.</p>
+              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Order as a guest and pick up at {location.name}.</p>
               <div className="hero-actions">
                 <Button asChild><a href="#menu">Order for pickup <ArrowDown size={17} /></a></Button>
-                <Button variant="outline" onClick={() => setPanel('branch')}><MapPin size={17} /> Choose location</Button>
+                <Button asChild variant="outline"><a href="#pickup"><MapPin size={17} /> Pickup details</a></Button>
               </div>
             </div>
             <div className="hero-visual">
@@ -243,7 +239,6 @@ export function Storefront({ home }: { home: boolean }) {
           <div className="wrap collection-inner">
             <div className="collection-location"><span className="collection-icon"><MapPin size={21} /></span><div><small>COLLECTING FROM</small><strong>{location.name}</strong></div></div>
             <span className="collection-time"><Clock3 size={17} /> {location.collectionEnabled ? `Allow about ${location.leadMinutes} min for demo collection` : 'Collection paused'}</span>
-            <Button variant="ghost" className="change-branch" onClick={() => setPanel('branch')}>Change location <ChevronDown size={16} /></Button>
           </div>
         </div>
       </>}
@@ -251,7 +246,7 @@ export function Storefront({ home }: { home: boolean }) {
         <div className="section-head">
           <div><p className="eyebrow"><span /> THE MENU</p><h2>{home ? 'Find your slice.' : 'The Angelo’s menu.'}</h2></div>
           {home ? <Link href="/menu/" className="text-link">View full menu <ArrowRight size={18} /></Link> :
-            <Button variant="outline" onClick={() => setPanel('branch')}><MapPin size={16} /> {location.name} <ChevronDown size={15} /></Button>}
+            <span className="tracking-branch"><MapPin size={16} /> Pickup at {location.name}</span>}
         </div>
         <div className="menu-tools">
           <nav className="category-scroller" aria-label="Menu categories">
@@ -277,9 +272,9 @@ export function Storefront({ home }: { home: boolean }) {
         </div> : <div className="empty-state"><Search size={28} /><h3>No menu items found</h3><Button variant="outline" onClick={() => setQuery('')}>Clear search</Button></div>}
         {home && <div className="menu-more"><Button asChild variant="outline"><Link href={`/menu/?category=${filter}`}>See all {categories.find(({ id }) => id === filter)?.short.toLowerCase()} <ArrowRight size={17} /></Link></Button></div>}
       </section>
-      {home && <section className="locations"><div className="wrap">
-        <p className="eyebrow"><span /> OUR WATERFORD LOCATIONS</p><h2>Pick up at Angelo’s.</h2>
-        <div className="branch-grid">{catalog.branches.map((item) => <article key={item.id} className="branch-card"><MapPin size={24} /><div><h3>{item.name}</h3><p>{item.address}</p><Button variant="outline" onClick={() => { setBranch(item.id); document.getElementById('menu')?.scrollIntoView({ block: 'start' }); }}>Order from here <ArrowRight size={16} /></Button></div></article>)}</div>
+      {home && <section className="locations" id="pickup"><div className="wrap">
+        <p className="eyebrow"><span /> PICKUP LOCATION</p><h2>Pick up at Angelo’s.</h2>
+        <div className="branch-grid"><article className="branch-card"><MapPin size={24} /><div><h3>{location.name}</h3><p>{location.address}</p><Button asChild variant="outline"><a href="#menu">Order for pickup <ArrowRight size={16} /></a></Button></div></article></div>
       </div></section>}
     </main>
     <Footer />
@@ -287,12 +282,6 @@ export function Storefront({ home }: { home: boolean }) {
       <Button onClick={() => setPanel('bag')}><ShoppingBag size={18} /> Review pickup order <span>{count} {count === 1 ? 'item' : 'items'} · {money(total)}</span></Button>
     </div>}
     {notice && <div className={`toast ${count > 0 && !panel ? 'toast-above-order' : ''}`} role="status"><Check size={19} /> {notice}</div>}
-    {panel === 'branch' && <Dialog label="Choose your collection branch" onClose={close}>
-      <p className="muted">Menu prices and availability can vary by branch.</p>
-      <div className="branch-options">{catalog.branches.map((item) => <button key={item.id} className={`branch-option ${item.id === branch ? 'chosen' : ''}`} onClick={() => { setBranch(item.id); close(); }}>
-        <MapPin size={22} /><span><strong>{item.name}</strong><small>{item.address}</small><small>{item.collectionEnabled ? `Allow about ${item.leadMinutes} min for demo collection` : 'Collection paused'}</small></span>{item.id === branch && <Check size={19} />}
-      </button>)}</div>
-    </Dialog>}
     {panel === 'product' && selected && <Dialog label={selected.name} onClose={close}>
       <div className="detail-photo"><img src={selected.image} alt={selected.name} /></div>
       <p className="muted">{categories.find(({ id }) => id === selected.category)?.label}</p>
@@ -301,7 +290,7 @@ export function Storefront({ home }: { home: boolean }) {
       <Button className="wide-button" disabled={selected.available === false} onClick={() => add(selected, variant || undefined)}><Plus size={18} /> {selected.available === false ? 'Sold out' : `Add to bag · ${money(selected.price)}`}</Button>
     </Dialog>}
     {panel === 'bag' && <Dialog label="Your bag" onClose={close} drawer>
-      <div className="pickup-note"><MapPin size={20} /><div><strong>{location.name}</strong><small>Collection</small></div><button className="link-button" onClick={() => setPanel('branch')}>Change</button></div>
+      <div className="pickup-note"><MapPin size={20} /><div><strong>{location.name}</strong><small>{location.address}</small></div></div>
       {bag.length ? <>
         <div className="bag-lines">{bag.map((line) => {
           const { product } = line;

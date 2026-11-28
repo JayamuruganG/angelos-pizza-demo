@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Check, Clock3, MapPin, Radio, ReceiptText } from 'lucide-react';
-import { branches } from '@/shared/seed.mjs';
+import { trackingBranches } from '@/shared/seed.mjs';
 import type { Branch, Order, Status } from '@/shared/types';
 import { api, clock, connect, message, money, statusLabel } from './platform';
 import { Footer, Header } from './chrome';
@@ -15,7 +15,7 @@ const steps: Status[] = ['new', 'accepted', 'preparing', 'ready', 'completed'];
 export function Tracking() {
   const [reference, setReference] = useState<Reference | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
-  const [locations, setLocations] = useState<Branch[]>(branches as Branch[]);
+  const [locations, setLocations] = useState<Branch[]>([]);
   const [live, setLive] = useState(false);
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -57,7 +57,7 @@ export function Tracking() {
     return () => { active = false; clearInterval(timer); socket.disconnect(); };
   }, [reference]);
 
-  const location = locations.find((entry) => entry.id === order?.branchId);
+  const location = locations.find((entry) => entry.id === order?.branchId) ?? trackingBranches.find((entry) => entry.id === order?.branchId);
   const current = order ? steps.indexOf(order.status) : -1;
   return <>
     <Header active="track" />

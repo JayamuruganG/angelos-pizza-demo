@@ -4,14 +4,18 @@ import { mkdtemp, rm, readFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { randomUUID, createHmac } from 'node:crypto';
+import { randomBytes, randomUUID, createHmac } from 'node:crypto';
 import { io } from 'socket.io-client';
 import { createPlatform } from './index.mjs';
-import { products } from '../shared/seed.mjs';
+import { createStore } from './store.mjs';
+import { products, trackingBranches } from '../shared/seed.mjs';
 
 let folder, platform, address, auth;
 const secret = 'fixture-webhook-key';
 const testUri = process.env.TEST_MONGODB_URI;
+const oldBranch = trackingBranches.find(({ id }) => id === 'ardkeen');
+const oldCheckout = { id: randomUUID(), fingerprint: 'legacy-checkout', input: { branchId: oldBranch.id }, expiresAt: new Date(Date.now() + 15 * 60_000) };
+const oldOrder = { id: randomUUID(), branchId: oldBranch.id, code: `AP-${randomBytes(4).toString('hex').toUpperCase()}`, trackToken: randomBytes(24).toString('base64url'), status: 'completed', createdAt: new Date().toISOString() };
 const environment = {
   ALLOW_LOCAL_STORE: '1', WORLDLINE_WEBHOOK_KEY_ID: 'fixture', WORLDLINE_WEBHOOK_SECRET: secret,
   ADMIN_PASSWORD: 'angelo-demo-2026', JWT_SECRET: 'integration-test-jwt-secret-32-characters',
@@ -20,20 +24,26 @@ before(async () => {
   folder = await mkdtemp(join(tmpdir(), 'angelos-test-'));
   environment.DATA_FILE = join(folder, 'data.json');
   if (testUri) environment.MONGODB_URI = testUri;
+  const store = await createStore({ uri: testUri, file: environment.DATA_FILE });
+  try {
+    await store.insert('branches', oldBranch);
+    await store.insert('checkouts', oldCheckout);
+    await store.insert('orders', oldOrder);
+  } finally {
+    await store.close();
+  }
   platform = await createPlatform(environment);
   platform.server.listen(0, '127.0.0.1');
   await once(platform.server, 'listening');
   address = `http://127.0.0.1:${platform.server.address().port}`;
   auth = { admin: await login('admin', 'angelo-demo-2026') };
-  for (const [branchId, terminalId] of [['phoenix', 'DX-PHOENIX-01'], ['ardkeen', 'DX-ARDKEEN-01']]) {
-    const username = `test-${branchId}-${randomUUID().slice(0, 8)}`;
-    const result = await call('/ops/staff', {
-      method: 'POST', token: auth.admin,
-      data: { username, name: 'Test terminal', password: 'test-terminal-password', role: 'terminal', branchId, terminalId, active: true },
-    });
-    assert.equal(result.status, 201);
-    auth[branchId] = await login(username, 'test-terminal-password');
-  }
+  const username = `test-phoenix-${randomUUID().slice(0, 8)}`;
+  const result = await call('/ops/staff', {
+    method: 'POST', token: auth.admin,
+    data: { username, name: 'Test terminal', password: 'test-terminal-password', role: 'terminal', branchId: 'phoenix', terminalId: 'DX-PHOENIX-01', active: true },
+  });
+  assert.equal(result.status, 201);
+  auth.phoenix = await login(username, 'test-terminal-password');
 });
 after(async () => {
   await platform?.close();
@@ -86,38 +96,27 @@ test('published menu seed references local images', async () => {
   for (const product of products) await access(join('public', product.image));
 });
 
-test('both branches isolate orders, charge server prices and synchronize tracking', async (context) => {
+test('Phoenix orders charge server prices and synchronize tracking', async (context) => {
   const phoenix = await connect({ token: auth.phoenix });
   context.after(() => phoenix.disconnect());
-  const ardkeen = await connect({ token: auth.ardkeen });
-  context.after(() => ardkeen.disconnect());
   const seenPhoenix = [];
-  const seenArdkeen = [];
   phoenix.on('orders:changed', (event) => seenPhoenix.push(event.code));
-  ardkeen.on('orders:changed', (event) => seenArdkeen.push(event.code));
   const phoenixEvent = nextEvent(phoenix, 'orders:changed');
-  const ardkeenEvent = nextEvent(ardkeen, 'orders:changed');
   const key = randomUUID();
-  const [initial, retry, second] = await Promise.all([
+  const [initial, retry] = await Promise.all([
     placeOrder({ data: checkout('phoenix'), key }),
     placeOrder({ data: checkout('phoenix'), key }),
-    placeOrder({ data: checkout('ardkeen'), key: randomUUID() }),
   ]);
   assert.deepEqual([initial.status, retry.status].sort(), [200, 201]);
   assert.equal(initial.data.order.code, retry.data.order.code);
   assert.equal(initial.data.trackingToken, retry.data.trackingToken);
-  assert.equal(second.status, 201);
+  assert.equal(initial.data.order.branchId, 'phoenix');
   assert.equal(initial.data.order.total, 980);
   assert.equal(initial.data.order.customer, undefined);
   assert.equal(initial.data.order.trackToken, undefined);
   assert.equal((await phoenixEvent).code, initial.data.order.code);
-  assert.equal((await ardkeenEvent).code, second.data.order.code);
   assert.deepEqual(seenPhoenix, [initial.data.order.code]);
-  assert.deepEqual(seenArdkeen, [second.data.order.code]);
-  assert.equal((await call('/ops/orders?branch=phoenix', { token: auth.ardkeen })).status, 403);
-  assert.equal((await call('/ops/orders', { token: auth.ardkeen })).data.some(({ code }) => code === initial.data.order.code), false);
-  assert.equal((await call(`/ops/orders/${initial.data.order.id}`, { token: auth.ardkeen, method: 'PATCH', data: { status: 'accepted' } })).status, 404);
-  const conflict = await placeOrder({ data: checkout('ardkeen'), key });
+  const conflict = await placeOrder({ data: { ...checkout('phoenix'), customer: { name: 'Different Customer' } }, key });
   assert.equal(conflict.status, 409);
   assert.equal((await call(`/tracking/${initial.data.order.code}`)).status, 404);
 
@@ -133,12 +132,27 @@ test('both branches isolate orders, charge server prices and synchronize trackin
   const tracked = await call(`/tracking/${initial.data.order.code}`, { token: initial.data.trackingToken });
   assert.equal(tracked.data.status, 'completed');
   assert.equal(tracked.data.history.length, 5);
-  const declined = await call(`/ops/orders/${second.data.order.id}`, { method: 'PATCH', token: auth.ardkeen, data: { status: 'rejected' } });
-  assert.equal(declined.data.status, 'rejected');
   if (!testUri) {
     const disk = JSON.parse(await readFile(environment.DATA_FILE, 'utf8'));
     assert.equal(disk.orders[key].status, 'completed');
   }
+});
+
+test('retired branches are hidden and existing unpaid checkouts cannot create orders', async () => {
+  const catalog = await call('/catalog');
+  assert.deepEqual(catalog.data.branches.map(({ id }) => id), ['phoenix']);
+  assert.equal((await call('/catalog?branch=ardkeen')).status, 400);
+  const settings = await call('/ops/branches', { token: auth.admin });
+  assert.deepEqual(settings.data.map(({ id }) => id), ['phoenix']);
+  assert.equal((await call('/ops/branches/ardkeen', { method: 'PATCH', token: auth.admin, data: oldBranch })).status, 400);
+  assert.equal((await call('/ops/orders?branch=ardkeen', { token: auth.admin })).status, 400);
+  assert.equal((await call('/ops/orders', { token: auth.admin })).data.some(({ id }) => id === oldOrder.id), false);
+  assert.equal((await call(`/tracking/${oldOrder.code}`, { token: oldOrder.trackToken })).data.branchId, oldBranch.id);
+  assert.equal((await placeOrder({ data: checkout('ardkeen'), key: randomUUID() })).status, 400);
+  const token = createHmac('sha256', environment.JWT_SECRET).update(`checkout:${oldCheckout.id}:${oldCheckout.fingerprint}`).digest('base64url');
+  const payment = await call(`/checkout/${oldCheckout.id}/payment`, { method: 'POST', token, data: { outcome: 'approved' } });
+  assert.equal(payment.status, 409);
+  assert.match(payment.data.error, /only at Phoenix Yard Market/);
 });
 
 test('branch menu, pricing, collection and staff controls apply on the server', async () => {
@@ -148,8 +162,8 @@ test('branch menu, pricing, collection and staff controls apply on the server', 
   assert.equal((await call(route, { method: 'PATCH', token: auth.admin, data: setting })).status, 200);
   assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
   await call(route, { method: 'PATCH', token: auth.admin, data: { ...setting, available: true } });
-  const [phoenix, ardkeen] = await Promise.all(['phoenix', 'ardkeen'].map((branch) => call(`/catalog?branch=${branch}`)));
-  assert.deepEqual([phoenix, ardkeen].map((result) => result.data.products.find(({ id }) => id === 'slices-margherita').price), [525, 490]);
+  const phoenix = await call('/catalog?branch=phoenix');
+  assert.equal(phoenix.data.products.find(({ id }) => id === 'slices-margherita').price, 525);
   const setup = (await call('/ops/branches', { token: auth.admin })).data.find(({ id }) => id === 'phoenix');
   await call('/ops/branches/phoenix', { method: 'PATCH', token: auth.admin, data: { ...setup, collectionEnabled: false } });
   assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
@@ -182,12 +196,10 @@ test('only admins can create, edit or delete menu items and guest checkout remai
   const productId = created.data.id;
   assert.ok(productId);
   assert.equal((await call(menuRoute, { token: auth.admin })).data.some(({ id }) => id === productId), true);
-  for (const branchId of ['phoenix', 'ardkeen']) {
-    const catalog = await call(`/catalog?branch=${branchId}`);
-    const item = catalog.data.products.find(({ id }) => id === productId);
-    assert.deepEqual({ name: item.name, category: item.category, price: item.price }, newItem);
-    assert.equal(item.available, true);
-  }
+  const storefront = await call('/catalog');
+  const item = storefront.data.products.find(({ id }) => id === productId);
+  assert.deepEqual({ name: item.name, category: item.category, price: item.price }, newItem);
+  assert.equal(item.available, true);
   const route = `${menuRoute}/${productId}`;
   const details = { ...newItem, name: 'Test Roasted Garlic Dip', price: 175 };
   const changed = await call(`${route}/details`, { method: 'PATCH', token: auth.admin, data: details });
@@ -209,7 +221,7 @@ test('only admins can create, edit or delete menu items and guest checkout remai
 
 test('payment must succeed before creating an order or issuing a pickup reference', async () => {
   const key = randomUUID();
-  const start = await call('/orders', { method: 'POST', data: { ...checkout('ardkeen'), items: [{ productId: 'slices-pepperoni', quantity: 2 }] }, key });
+  const start = await call('/orders', { method: 'POST', data: { ...checkout('phoenix'), items: [{ productId: 'slices-pepperoni', quantity: 2 }] }, key });
   assert.equal(start.status, 201);
   assert.equal(start.data.total, 1180);
   assert.equal(start.data.order, undefined);
@@ -220,7 +232,7 @@ test('payment must succeed before creating an order or issuing a pickup referenc
     method: 'POST', token: start.data.paymentToken, data: { outcome: 'declined' },
   });
   assert.equal(declined.status, 402);
-  const before = await call('/ops/orders?branch=ardkeen', { token: auth.ardkeen });
+  const before = await call('/ops/orders?branch=phoenix', { token: auth.phoenix });
   assert.equal(before.data.some((entry) => entry.id === key), false);
 
   const success = await call(payment, { ...approve, token: start.data.paymentToken });

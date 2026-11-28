@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { ArrowUpRight, MapPin, ShoppingBag } from 'lucide-react';
+import { ArrowUpRight, ShoppingBag } from 'lucide-react';
+import { pickupBranch } from '@/shared/seed.mjs';
 import { Button } from './ui/button';
 
-export function Header({ active, count, bag, branch, location }: {
-  active: 'home' | 'menu' | 'track'; count?: number; bag?: () => void; branch?: string; location?: () => void;
+export function Header({ active, count, bag }: {
+  active: 'home' | 'menu' | 'track'; count?: number; bag?: () => void;
 }) {
   return <>
     <a className="skip" href="#main">Skip to content</a>
@@ -17,7 +18,6 @@ export function Header({ active, count, bag, branch, location }: {
           <Link href="/track/" aria-current={active === 'track' ? 'page' : undefined}>Track order</Link>
         </nav>
         <div className="header-actions">
-          {location && <Button variant="ghost" className="header-location" onClick={location} aria-label={`Change collection branch, currently ${branch}`}><MapPin size={17} /><span>{branch}</span></Button>}
           {bag && <Button className="bag-button" onClick={bag} aria-label={`Open bag, ${count} items`}><ShoppingBag size={17} /><span>Bag</span><b>{count}</b></Button>}
           {!bag && <Button asChild className="bag-button"><Link href="/menu/"><ShoppingBag size={17} /> Menu</Link></Button>}
         </div>
@@ -30,7 +30,7 @@ export function Footer() {
   return <footer className="site-footer">
     <div className="wrap footer-inner">
       <div><Link href="/" aria-label="Angelo’s Pizza home"><img src="/images/logo.png" width="178" height="44" alt="Angelo’s Pizza" /></Link><p>A little slice of heaven.</p></div>
-      <div><strong>Find us in Waterford</strong><p>Phoenix Yard Market · Ardkeen Shopping Centre</p><a href="https://angelospizza.ie/">Visit the restaurant website <ArrowUpRight size={13} /></a></div>
+      <div><strong>Pickup in Waterford</strong><p>{pickupBranch.name}</p><a href="https://angelospizza.ie/">Visit the restaurant website <ArrowUpRight size={13} /></a></div>
       <div><strong>Demo workspace</strong><p>Independent demonstration. Orders stay in the demo.</p><div className="footer-links"><Link href="/admin/">Staff dashboard</Link><Link href="/terminal/">DX8000 simulator</Link></div></div>
     </div>
   </footer>;

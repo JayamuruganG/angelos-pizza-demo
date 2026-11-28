@@ -8,14 +8,14 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SignJWT, jwtVerify } from 'jose';
 import { z } from 'zod';
-import { branches, products, categories, statuses, transitions } from '../shared/seed.mjs';
+import { pickupBranch, products, categories, statuses, transitions } from '../shared/seed.mjs';
 import { createStore } from './store.mjs';
 import { demoPayments, verifyWorldlineWebhook } from './payments.mjs';
 
 const derive = promisify(scrypt);
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
-const branchId = z.enum(['phoenix', 'ardkeen']);
+const branchId = z.literal(pickupBranch.id);
 const menuPrice = z.number().int().min(1).max(50000);
 const menuDetails = z.object({
   name: z.string().trim().min(2).max(100),
@@ -101,7 +101,7 @@ export async function createPlatform(env = process.env) {
   const jwtKey = Buffer.from(env.JWT_SECRET || randomBytes(32));
   const adminName = username.parse(env.ADMIN_USERNAME || 'admin');
 
-  for (const branch of branches) if (!(await store.get('branches', branch.id))) await store.insert('branches', branch);
+  if (!(await store.get('branches', pickupBranch.id))) await store.insert('branches', pickupBranch);
   for (const product of products) if (!(await store.get('products', product.id))) await store.insert('products', product);
   if (!(await store.get('users', 'bootstrap'))) {
     await store.insert('users', {
@@ -111,13 +111,11 @@ export async function createPlatform(env = process.env) {
   }
   const dummyHash = await hashPassword(randomUUID());
   if (localhost) {
-    for (const branch of branches) {
-      const terminalUser = `terminal-${branch.id}`;
-      if (!(await store.get('users', terminalUser))) await store.insert('users', {
-        id: terminalUser, username: branch.id, name: branch.terminal, role: 'terminal', active: true,
-        branchId: branch.id, terminalId: branch.terminal, passwordHash: await hashPassword('angelo-demo-2026'),
-      });
-    }
+    const terminalUser = `terminal-${pickupBranch.id}`;
+    if (!(await store.get('users', terminalUser))) await store.insert('users', {
+      id: terminalUser, username: pickupBranch.id, name: pickupBranch.terminal, role: 'terminal', active: true,
+      branchId: pickupBranch.id, terminalId: pickupBranch.terminal, passwordHash: await hashPassword('angelo-demo-2026'),
+    });
   }
 
   const throttles = new Map();
@@ -143,7 +141,7 @@ export async function createPlatform(env = process.env) {
     try {
       const { payload } = await jwtVerify(token ?? '', jwtKey, { issuer: 'angelos-demo', audience: 'angelos-ops', algorithms: ['HS256'] });
       const current = await store.get('users', payload.sub);
-      if (!current?.active) return null;
+      if (!current?.active || (current.role !== 'admin' && current.branchId !== pickupBranch.id)) return null;
       if (current.role === 'terminal') {
         const branch = await store.get('branches', current.branchId);
         if (!branch || branch.terminal !== current.terminalId) return null;
@@ -211,9 +209,9 @@ export async function createPlatform(env = process.env) {
   app.use(express.json({ limit: '64kb' }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', storage: uri ? 'mongodb' : 'local', payment: 'demo' }));
   app.get('/api/catalog', async (req, res) => {
-    const selected = branchId.parse(req.query.branch ?? 'phoenix');
+    const selected = branchId.parse(req.query.branch ?? pickupBranch.id);
     res.json({
-      branches: (await store.find('branches')).map(publicBranch),
+      branches: [publicBranch(await store.get('branches', selected))],
       products: (await store.find('products')).filter((product) => !product.deletedAt).map((product) => {
         const { overrides, ...publicProduct } = forBranch(product, selected);
         return publicProduct;
@@ -238,6 +236,7 @@ export async function createPlatform(env = process.env) {
   }
 
   async function priceCheckout(input) {
+    if (input.branchId !== pickupBranch.id) throw invalid(409, 'Collection is available only at Phoenix Yard Market. Restart checkout to continue.');
     const branch = await store.get('branches', input.branchId);
     const now = new Date();
     const eta = collectionAt(branch, now);
@@ -337,6 +336,7 @@ export async function createPlatform(env = process.env) {
     if (!(await verifyPassword(input.password, user?.passwordHash ?? dummyHash)) || !user?.active) {
       throw invalid(401, 'Check your username and password.');
     }
+    if (user.role !== 'admin' && user.branchId !== pickupBranch.id) throw invalid(403, 'This account is assigned to a location that no longer accepts pickup orders.');
     if (user.role === 'terminal') {
       const branch = await store.get('branches', user.branchId);
       if (branch?.terminal !== user.terminalId) throw invalid(403, 'This terminal is no longer assigned.');
@@ -346,21 +346,17 @@ export async function createPlatform(env = process.env) {
     res.json({ token, user: without(user) });
   });
   app.get('/api/session', requireOps, (req, res) => res.json(without(req.operator)));
-  app.get('/api/ops/branches', requireOps, async (req, res) => {
-    const query = req.operator.role === 'admin' ? {} : { id: req.operator.branchId };
-    if (query.id) return res.json([withHours(await store.get('branches', query.id))]);
-    res.json((await store.find('branches')).map(withHours));
+  app.get('/api/ops/branches', requireOps, async (_req, res) => {
+    res.json([withHours(await store.get('branches', pickupBranch.id))]);
   });
   app.get('/api/ops/orders', requireOps, async (req, res) => {
-    const filter = req.query.branch ? branchId.parse(req.query.branch) : undefined;
-    if (req.operator.role !== 'admin' && filter && filter !== req.operator.branchId) throw invalid(403, 'This queue belongs to another branch.');
-    const branch = req.operator.role === 'admin' ? filter : req.operator.branchId;
-    res.json((await store.find('orders', branch ? { branchId: branch } : {}, 500)).map(staffOrder));
+    const branch = branchId.parse(req.query.branch ?? pickupBranch.id);
+    res.json((await store.find('orders', { branchId: branch }, 500)).map(staffOrder));
   });
   app.patch('/api/ops/orders/:orderId', requireOps, async (req, res) => {
     const { status } = z.object({ status: rowStatus }).parse(req.body);
     const order = await store.get('orders', id.parse(req.params.orderId));
-    if (!order || (req.operator.role !== 'admin' && req.operator.branchId !== order.branchId)) throw invalid(404, 'Order not found.');
+    if (!order || order.branchId !== pickupBranch.id) throw invalid(404, 'Order not found.');
     if (order.status === status) return res.json(staffOrder(order));
     if (!transitions[order.status].includes(status)) throw invalid(409, 'This order cannot move to that status. Refresh the queue.');
     const updated = await store.update('orders', order.id, { status: order.status }, {
@@ -424,7 +420,10 @@ export async function createPlatform(env = process.env) {
     io.emit('catalog:changed');
     res.json(updated);
   });
-  app.get('/api/ops/staff', requireOps, adminOnly, async (_req, res) => res.json((await store.find('users')).map(without)));
+  app.get('/api/ops/staff', requireOps, adminOnly, async (_req, res) => {
+    const users = await store.find('users');
+    res.json(users.filter((user) => user.role === 'admin' || user.branchId === pickupBranch.id).map(without));
+  });
   app.post('/api/ops/staff', requireOps, adminOnly, async (req, res) => {
     const { username: handle, password, ...user } = credentialSchema.extend({
       username, password: z.string().min(12).max(200),
