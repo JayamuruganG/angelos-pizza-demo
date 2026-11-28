@@ -1,5 +1,5 @@
 export type Branch = {
-  id: string; name: string; address: string; collectionEnabled: boolean;
+  id: string; name: string; address: string; visibleOnline: boolean; collectionEnabled: boolean;
   leadMinutes: number; terminal: string; hours: Record<string, { open: string; close: string }>;
 };
 export type Product = {

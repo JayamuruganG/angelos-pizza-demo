@@ -16,7 +16,7 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState('');
   const [savingNewItem, setSavingNewItem] = useState(false);
-  const locationName = branches[0]?.name ?? pickupBranch.name;
+  const [branch, setBranch] = useState(pickupBranch.id);
 
   async function addItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -28,7 +28,7 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       const item = await api<Product>('/ops/products', { method: 'POST', body: body(menuItemDetails(form)) }, token);
       setQuery(item.name);
       setAdding(false);
-      setAnnouncement(`${item.name} added to the menu at ${locationName}.`);
+      setAnnouncement(`${item.name} added to the menu.`);
       await reload();
     } catch (problem) {
       setAddError(message(problem));
@@ -42,9 +42,9 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       <h2>Menu items</h2>
       <Button onClick={() => { setAddError(''); setAdding(true); }} disabled={adding}><Plus size={17} /> Add menu item</Button>
     </div>
-    <p className="muted">Manage menu prices and availability for pickup at {locationName}.</p>
+    <p className="muted">Manage menu prices and availability by shop.</p>
     {adding && <form className="order-form staff-editor" aria-label="New menu item" onSubmit={addItem}>
-      <p className="muted">New items are available for pickup at {locationName}. You can change availability after saving.</p>
+      <p className="muted">New items are available at all shops. You can change availability after saving.</p>
       <MenuItemFields />
       {addError && <p role="alert" className="form-error">{addError}</p>}
       <div className="order-actions">
@@ -53,11 +53,12 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       </div>
     </form>}
     <div className="ops-filters">
+      <label className="field">Shop<select value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>
       <label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Menu item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label>
     </div>
     <p role="status" className="saved">{announcement}</p>
     <div className="settings-list">{products.filter((entry) => entry.name.toLowerCase().includes(query.trim().toLowerCase())).map((item) =>
-      <MenuRow key={item.id} item={item} token={token} reload={reload} announce={setAnnouncement} />
+      <MenuRow key={`${item.id}:${branch}`} item={item} branch={branch} token={token} reload={reload} announce={setAnnouncement} />
     )}</div>
   </section>;
 }
@@ -80,13 +81,13 @@ function MenuItemFields({ item }: { item?: Product }) {
   </>;
 }
 
-function MenuRow({ item, token, reload, announce }: { item: Product; token: string; reload: () => Promise<void>; announce: (message: string) => void }) {
+function MenuRow({ item, branch, token, reload, announce }: { item: Product; branch: string; token: string; reload: () => Promise<void>; announce: (message: string) => void }) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const rule = item.overrides?.[pickupBranch.id];
+  const rule = item.overrides?.[branch];
   async function changeDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -115,7 +116,7 @@ function MenuRow({ item, token, reload, announce }: { item: Product; token: stri
     const raw = form.get('price');
     setBusy(true); setError(''); setNotice('');
     try {
-      await api(`/ops/products/${item.id}`, { method: 'PATCH', body: body({ branchId: pickupBranch.id, available: form.has('available'), price: raw ? Math.round(Number(raw) * 100) : undefined }) }, token);
+      await api(`/ops/products/${item.id}`, { method: 'PATCH', body: body({ branchId: branch, available: form.has('available'), price: raw ? Math.round(Number(raw) * 100) : undefined }) }, token);
       setNotice('Saved');
       await reload();
     } catch (problem) { setError(message(problem)); }
@@ -146,13 +147,28 @@ function MenuRow({ item, token, reload, announce }: { item: Product; token: stri
 }
 
 export function BranchManager({ branches, token, reload }: Context) {
-  return <div className="settings-panels">{branches.map((branch) => <BranchSettings key={branch.id} branch={branch} token={token} reload={reload} />)}</div>;
+  return <>
+    <p className="muted">Show a shop to let customers select it. Hide it to stop new online orders. Existing orders stay in the shop’s queue.</p>
+    <div className="settings-panels">{branches.map((branch) => <BranchSettings key={branch.id} branch={branch} token={token} reload={reload} />)}</div>
+  </>;
 }
 
 function BranchSettings({ branch, token, reload }: { branch: Branch; token: string; reload: () => Promise<void> }) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  async function toggleVisibility() {
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      await api(`/ops/branches/${branch.id}/visibility`, {
+        method: 'PATCH', body: body({ visibleOnline: !branch.visibleOnline }),
+      }, token);
+      await reload();
+    } catch (problem) { setError(message(problem)); }
+    finally { setBusy(false); }
+  }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -177,7 +193,12 @@ function BranchSettings({ branch, token, reload }: { branch: Branch; token: stri
     finally { setBusy(false); }
   }
   return <section className="surface ops-panel">
-    <h2>{branch.name}</h2>
+    <div className="panel-heading">
+      <div><h2>{branch.name}</h2><p className="muted" role="status">{branch.visibleOnline ? (branch.collectionEnabled ? 'Visible online' : 'Visible online · Orders paused') : 'Hidden online'}</p></div>
+      <Button variant={branch.visibleOnline ? 'outline' : 'primary'} disabled={busy} onClick={toggleVisibility} aria-label={`${branch.visibleOnline ? 'Hide' : 'Show'} ${branch.name} online`}>
+        {branch.visibleOnline ? 'Hide online' : 'Show online'}
+      </Button>
+    </div>
     <form onSubmit={save} className="order-form">
       <label className="field">Branch name<input name="name" required defaultValue={branch.name} /></label>
       <label className="field">Address<input name="address" required defaultValue={branch.address} /></label>
@@ -207,9 +228,10 @@ export function StaffManager({ branches, staff, userId, token, reload }: Context
 
 function StaffEditor({ person, branches, token, reload, close }: Context & { person?: Staff; close: () => void }) {
   const [role, setRole] = useState<Staff['role']>(person?.role ?? 'staff');
+  const [branch, setBranch] = useState(person?.branchId ?? branches[0]?.id ?? pickupBranch.id);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const location = branches[0];
+  const location = branches.find(({ id }) => id === branch);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -217,7 +239,7 @@ function StaffEditor({ person, branches, token, reload, close }: Context & { per
     try {
       await api(`/ops/staff${person ? `/${person.id}` : ''}`, { method: person ? 'PATCH' : 'POST', body: body({
         name: data.get('name'), username: data.get('username') || undefined, password: data.get('password') || undefined,
-        active: data.has('active'), role, branchId: role === 'admin' ? undefined : pickupBranch.id,
+        active: data.has('active'), role, branchId: role === 'admin' ? undefined : branch,
         terminalId: role === 'terminal' ? location?.terminal : undefined,
       }) }, token);
       await reload();
@@ -232,7 +254,7 @@ function StaffEditor({ person, branches, token, reload, close }: Context & { per
       {!person && <label className="field">Username<input name="username" required minLength={3} /></label>}
       <label className="field">{person ? 'New password (optional)' : 'Password'}<input name="password" type="password" minLength={12} autoComplete="new-password" required={!person} /></label>
       <label className="field">Role<select value={role} onChange={(event) => setRole(event.target.value as Staff['role'])}><option value="staff">Staff</option><option value="terminal">Terminal</option><option value="admin">Administrator</option></select></label>
-      {role !== 'admin' && <label className="field">Pickup location<input readOnly value={location?.name ?? pickupBranch.name} /></label>}
+      {role !== 'admin' && <label className="field">Pickup location<select value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>}
       {role === 'terminal' && <label className="field">Terminal ID<input readOnly value={location?.terminal ?? ''} /></label>}
     </div>
     <label className="check-field"><input type="checkbox" name="active" defaultChecked={person?.active ?? true} /> Active account</label>

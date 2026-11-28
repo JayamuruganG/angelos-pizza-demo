@@ -8,14 +8,14 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SignJWT, jwtVerify } from 'jose';
 import { z } from 'zod';
-import { pickupBranch, products, categories, statuses, transitions } from '../shared/seed.mjs';
+import { pickupBranch, trackingBranches, products, categories, statuses, transitions } from '../shared/seed.mjs';
 import { createStore } from './store.mjs';
 import { demoPayments, verifyWorldlineWebhook } from './payments.mjs';
 
 const derive = promisify(scrypt);
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
-const branchId = z.literal(pickupBranch.id);
+const branchId = z.enum(trackingBranches.map(({ id }) => id));
 const menuPrice = z.number().int().min(1).max(50000);
 const menuDetails = z.object({
   name: z.string().trim().min(2).max(100),
@@ -51,8 +51,9 @@ const dayTime = new Intl.DateTimeFormat('en-IE', {
 });
 const invalid = (status, message) => Object.assign(new Error(message), { status });
 const without = ({ passwordHash, ...user }) => user;
-const withHours = (branch) => ({ ...branch, hours: branch.hours ?? {} });
-const publicBranch = ({ terminal, ...branch }) => withHours(branch);
+const branchIsVisible = (branch) => branch.visibleOnline ?? (branch.id === pickupBranch.id);
+const branchSettings = (branch) => ({ ...branch, hours: branch.hours ?? {}, visibleOnline: branchIsVisible(branch) });
+const publicBranch = ({ terminal, ...branch }) => branchSettings(branch);
 const staffOrder = ({ trackToken, fingerprint, ...order }) => order;
 const publicOrder = ({ customer, ...order }) => order;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -102,7 +103,8 @@ export async function createPlatform(env = process.env) {
   const jwtKey = Buffer.from(env.JWT_SECRET || randomBytes(32));
   const adminName = username.parse(env.ADMIN_USERNAME || 'admin');
 
-  if (!(await store.get('branches', pickupBranch.id))) await store.insert('branches', pickupBranch);
+  for (const branch of trackingBranches) if (!(await store.get('branches', branch.id))) await store.insert('branches', branch);
+  const knownBranches = () => Promise.all(trackingBranches.map(({ id }) => store.get('branches', id)));
   for (const product of products) {
     const current = await store.get('products', product.id);
     if (!current) {
@@ -120,11 +122,13 @@ export async function createPlatform(env = process.env) {
   }
   const dummyHash = await hashPassword(randomUUID());
   if (localhost) {
-    const terminalUser = `terminal-${pickupBranch.id}`;
-    if (!(await store.get('users', terminalUser))) await store.insert('users', {
-      id: terminalUser, username: pickupBranch.id, name: pickupBranch.terminal, role: 'terminal', active: true,
-      branchId: pickupBranch.id, terminalId: pickupBranch.terminal, passwordHash: await hashPassword('angelo-demo-2026'),
-    });
+    for (const branch of trackingBranches) {
+      const terminalUser = `terminal-${branch.id}`;
+      if (!(await store.get('users', terminalUser))) await store.insert('users', {
+        id: terminalUser, username: branch.id, name: branch.terminal, role: 'terminal', active: true,
+        branchId: branch.id, terminalId: branch.terminal, passwordHash: await hashPassword('angelo-demo-2026'),
+      });
+    }
   }
 
   const throttles = new Map();
@@ -150,7 +154,7 @@ export async function createPlatform(env = process.env) {
     try {
       const { payload } = await jwtVerify(token ?? '', jwtKey, { issuer: 'angelos-demo', audience: 'angelos-ops', algorithms: ['HS256'] });
       const current = await store.get('users', payload.sub);
-      if (!current?.active || (current.role !== 'admin' && current.branchId !== pickupBranch.id)) return null;
+      if (!current?.active || (current.role !== 'admin' && !branchId.safeParse(current.branchId).success)) return null;
       if (current.role === 'terminal') {
         const branch = await store.get('branches', current.branchId);
         if (!branch || branch.terminal !== current.terminalId) return null;
@@ -184,7 +188,7 @@ export async function createPlatform(env = process.env) {
     contentSecurityPolicy: { directives: {
       scriptSrc: ["'self'", "'unsafe-inline'"],
       connectSrc: ["'self'", ...endpoint(env.NEXT_PUBLIC_API_ORIGIN), ...endpoint(env.NEXT_PUBLIC_SOCKET_URL)],
-      frameSrc: ['https://www.google.com/maps/embed'],
+      frameSrc: ['https://www.google.com/maps/embed', 'https://www.google.com/maps'],
       upgradeInsecureRequests: localhost ? null : [],
     } },
   }));
@@ -219,11 +223,14 @@ export async function createPlatform(env = process.env) {
   app.use(express.json({ limit: '64kb' }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', storage: uri ? 'mongodb' : 'local', payment: 'demo' }));
   app.get('/api/catalog', async (req, res) => {
-    const selected = branchId.parse(req.query.branch ?? pickupBranch.id);
+    const requested = branchId.optional().parse(req.query.branch);
+    const branches = (await knownBranches()).filter(branchIsVisible);
+    const selected = branches.find(({ id }) => id === requested) ?? branches[0];
     res.json({
-      branches: [publicBranch(await store.get('branches', selected))],
+      branches: branches.map(publicBranch),
+      branchId: selected?.id ?? null,
       products: (await store.find('products')).filter((product) => !product.deletedAt).map((product) => {
-        const { overrides, ...publicProduct } = forBranch(product, selected);
+        const { overrides, ...publicProduct } = forBranch(product, selected?.id);
         return publicProduct;
       }),
       categories,
@@ -245,9 +252,14 @@ export async function createPlatform(env = process.env) {
     };
   }
 
+  async function orderableBranch(id) {
+    const branch = await store.get('branches', id);
+    if (!branch || !branchIsVisible(branch)) throw invalid(409, 'This pickup location is no longer available online. Choose another location.');
+    return branch;
+  }
+
   async function priceCheckout(input) {
-    if (input.branchId !== pickupBranch.id) throw invalid(409, 'Collection is available only at Phoenix Yard Market. Restart checkout to continue.');
-    const branch = await store.get('branches', input.branchId);
+    const branch = await orderableBranch(input.branchId);
     const now = new Date();
     const eta = collectionAt(branch, now);
     const items = new Map();
@@ -288,6 +300,7 @@ export async function createPlatform(env = process.env) {
     }
     if (!checkout || checkout.fingerprint !== fingerprint) throw invalid(409, 'This checkout identifier belongs to a different order.');
     if (new Date(checkout.expiresAt).getTime() <= Date.now()) throw invalid(410, 'This checkout expired. Restart checkout to continue.');
+    await orderableBranch(input.branchId);
     res.json(paymentStep(checkout));
   });
 
@@ -346,7 +359,7 @@ export async function createPlatform(env = process.env) {
     if (!(await verifyPassword(input.password, user?.passwordHash ?? dummyHash)) || !user?.active) {
       throw invalid(401, 'Check your username and password.');
     }
-    if (user.role !== 'admin' && user.branchId !== pickupBranch.id) throw invalid(403, 'This account is assigned to a location that no longer accepts pickup orders.');
+    if (user.role !== 'admin' && !branchId.safeParse(user.branchId).success) throw invalid(403, 'This account needs a pickup location assignment.');
     if (user.role === 'terminal') {
       const branch = await store.get('branches', user.branchId);
       if (branch?.terminal !== user.terminalId) throw invalid(403, 'This terminal is no longer assigned.');
@@ -356,17 +369,20 @@ export async function createPlatform(env = process.env) {
     res.json({ token, user: without(user) });
   });
   app.get('/api/session', requireOps, (req, res) => res.json(without(req.operator)));
-  app.get('/api/ops/branches', requireOps, async (_req, res) => {
-    res.json([withHours(await store.get('branches', pickupBranch.id))]);
+  app.get('/api/ops/branches', requireOps, async (req, res) => {
+    const branches = req.operator.role === 'admin' ? await knownBranches() : [await store.get('branches', req.operator.branchId)];
+    res.json(branches.map(branchSettings));
   });
   app.get('/api/ops/orders', requireOps, async (req, res) => {
-    const branch = branchId.parse(req.query.branch ?? pickupBranch.id);
-    res.json((await store.find('orders', { branchId: branch }, 500)).map(staffOrder));
+    const filter = branchId.optional().parse(req.query.branch);
+    if (req.operator.role !== 'admin' && filter && filter !== req.operator.branchId) throw invalid(403, 'This queue belongs to another branch.');
+    const branch = req.operator.role === 'admin' ? filter : req.operator.branchId;
+    res.json((await store.find('orders', branch ? { branchId: branch } : {}, 500)).map(staffOrder));
   });
   app.patch('/api/ops/orders/:orderId', requireOps, async (req, res) => {
     const { status } = z.object({ status: rowStatus }).parse(req.body);
     const order = await store.get('orders', id.parse(req.params.orderId));
-    if (!order || order.branchId !== pickupBranch.id) throw invalid(404, 'Order not found.');
+    if (!order || (req.operator.role !== 'admin' && req.operator.branchId !== order.branchId)) throw invalid(404, 'Order not found.');
     if (order.status === status) return res.json(staffOrder(order));
     if (!transitions[order.status].includes(status)) throw invalid(409, 'This order cannot move to that status. Refresh the queue.');
     const updated = await store.update('orders', order.id, { status: order.status }, {
@@ -428,12 +444,16 @@ export async function createPlatform(env = process.env) {
     const updated = await store.update('branches', selected, {}, options);
     io.to(`terminal:${selected}`).disconnectSockets(true);
     io.emit('catalog:changed');
-    res.json(updated);
+    res.json(branchSettings(updated));
   });
-  app.get('/api/ops/staff', requireOps, adminOnly, async (_req, res) => {
-    const users = await store.find('users');
-    res.json(users.filter((user) => user.role === 'admin' || user.branchId === pickupBranch.id).map(without));
+  app.patch('/api/ops/branches/:branchId/visibility', requireOps, adminOnly, async (req, res) => {
+    const selected = branchId.parse(req.params.branchId);
+    const { visibleOnline } = z.object({ visibleOnline: z.boolean() }).strict().parse(req.body);
+    const updated = await store.update('branches', selected, {}, { visibleOnline });
+    io.emit('catalog:changed');
+    res.json(branchSettings(updated));
   });
+  app.get('/api/ops/staff', requireOps, adminOnly, async (_req, res) => res.json((await store.find('users')).map(without)));
   app.post('/api/ops/staff', requireOps, adminOnly, async (req, res) => {
     const { username: handle, password, ...user } = credentialSchema.extend({
       username, password: z.string().min(12).max(200),

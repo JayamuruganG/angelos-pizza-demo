@@ -131,6 +131,8 @@ img { display: block; max-width: 100%; }
 .branch-card p { color: var(--muted); margin-block: 5px 15px; }
 .branch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pickup-map { display: block; width: 100%; height: clamp(260px, 30vw, 340px); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.pickup-selector { max-width: 320px; margin-bottom: 16px; }
+.pickup-unavailable { margin-top: 16px; }
 .site-footer { border-top: 1px solid var(--line); background: #fffaf3; }
 .footer-inner { display: grid; grid-template-columns: .84fr 1fr 1fr; gap: 24px; padding-block: 33px 37px; }
 .footer-inner img { margin-bottom: 8px; }
@@ -290,6 +292,7 @@ th { background: #f8eee4; color: var(--muted); font-weight: 750; }
 .staff-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
 .terminal-page { background: radial-gradient(ellipse at top, #f7e6d2, var(--page) 65%); min-height: 100dvh; padding-block: 35px; }
 .terminal-wrap { max-width: 880px; }
+.terminal-shop { max-width: 250px; margin: 15px auto; }
 .terminal-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .terminal-heading .eyebrow { margin-top: 15px; }
 .terminal-heading p:last-child { margin-top: 8px; }

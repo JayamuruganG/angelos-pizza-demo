@@ -13,8 +13,7 @@ import { menuEdition, products, trackingBranches } from '../shared/seed.mjs';
 let folder, platform, address, auth;
 const secret = 'fixture-webhook-key';
 const testUri = process.env.TEST_MONGODB_URI;
-const oldBranch = trackingBranches.find(({ id }) => id === 'ardkeen');
-const oldCheckout = { id: randomUUID(), fingerprint: 'legacy-checkout', input: { branchId: oldBranch.id }, expiresAt: new Date(Date.now() + 15 * 60_000) };
+const { visibleOnline: _visibility, ...oldBranch } = trackingBranches.find(({ id }) => id === 'ardkeen');
 const oldOrder = { id: randomUUID(), branchId: oldBranch.id, code: `AP-${randomBytes(4).toString('hex').toUpperCase()}`, trackToken: randomBytes(24).toString('base64url'), status: 'completed', createdAt: new Date().toISOString() };
 const environment = {
   ALLOW_LOCAL_STORE: '1', WORLDLINE_WEBHOOK_KEY_ID: 'fixture', WORLDLINE_WEBHOOK_SECRET: secret,
@@ -27,7 +26,6 @@ before(async () => {
   const store = await createStore({ uri: testUri, file: environment.DATA_FILE });
   try {
     await store.insert('branches', oldBranch);
-    await store.insert('checkouts', oldCheckout);
     await store.insert('orders', oldOrder);
     const margherita = products.find(({ id }) => id === 'roman-margherita');
     await store.insert('products', {
@@ -162,21 +160,45 @@ test('Phoenix orders charge server prices and synchronize tracking', async (cont
   }
 });
 
-test('retired branches are hidden and existing unpaid checkouts cannot create orders', async () => {
+test('admins can show and hide a shop without affecting previously paid orders', async (context) => {
   const catalog = await call('/catalog');
   assert.deepEqual(catalog.data.branches.map(({ id }) => id), ['phoenix']);
-  assert.equal((await call('/catalog?branch=ardkeen')).status, 400);
+  assert.equal((await call('/catalog?branch=ardkeen')).data.branchId, 'phoenix');
   const settings = await call('/ops/branches', { token: auth.admin });
-  assert.deepEqual(settings.data.map(({ id }) => id), ['phoenix']);
-  assert.equal((await call('/ops/branches/ardkeen', { method: 'PATCH', token: auth.admin, data: oldBranch })).status, 400);
-  assert.equal((await call('/ops/orders?branch=ardkeen', { token: auth.admin })).status, 400);
-  assert.equal((await call('/ops/orders', { token: auth.admin })).data.some(({ id }) => id === oldOrder.id), false);
+  assert.deepEqual(settings.data.map(({ id, visibleOnline }) => [id, visibleOnline]), [['phoenix', true], ['ardkeen', false]]);
+  assert.equal((await call('/ops/orders?branch=ardkeen', { token: auth.phoenix })).status, 403);
+  assert.equal((await call('/ops/orders?branch=ardkeen', { token: auth.admin })).data.some(({ id }) => id === oldOrder.id), true);
   assert.equal((await call(`/tracking/${oldOrder.code}`, { token: oldOrder.trackToken })).data.branchId, oldBranch.id);
-  assert.equal((await placeOrder({ data: checkout('ardkeen'), key: randomUUID() })).status, 400);
-  const token = createHmac('sha256', environment.JWT_SECRET).update(`checkout:${oldCheckout.id}:${oldCheckout.fingerprint}`).digest('base64url');
-  const payment = await call(`/checkout/${oldCheckout.id}/payment`, { method: 'POST', token, data: { outcome: 'approved' } });
+  assert.equal((await placeOrder({ data: checkout('ardkeen'), key: randomUUID() })).status, 409);
+  const path = '/ops/branches/ardkeen/visibility';
+  const toggle = (visibleOnline, token = auth.admin) => call(path, { method: 'PATCH', token, data: { visibleOnline } });
+  assert.equal((await toggle(true, auth.phoenix)).status, 403);
+  const guest = await connect({});
+  context.after(() => guest.disconnect());
+  const changed = nextEvent(guest, 'catalog:changed');
+  assert.equal((await toggle(true)).data.visibleOnline, true);
+  await changed;
+  const active = await call('/catalog?branch=ardkeen');
+  assert.equal(active.data.branchId, 'ardkeen');
+  assert.deepEqual(active.data.branches.map(({ id }) => id), ['phoenix', 'ardkeen']);
+  const paid = await placeOrder({ data: checkout('ardkeen'), key: randomUUID() });
+  assert.equal(paid.status, 201);
+  assert.equal(paid.data.order.branchId, 'ardkeen');
+  const pendingKey = randomUUID();
+  const start = await call('/orders', { method: 'POST', data: checkout('ardkeen'), key: pendingKey });
+  assert.equal(start.status, 201);
+  assert.equal((await toggle(false)).data.visibleOnline, false);
+  assert.equal((await call('/orders', { method: 'POST', data: checkout('ardkeen'), key: pendingKey })).status, 409);
+  const payment = await call(`/checkout/${start.data.checkoutId}/payment`, { method: 'POST', token: start.data.paymentToken, data: { outcome: 'approved' } });
   assert.equal(payment.status, 409);
-  assert.match(payment.data.error, /only at Phoenix Yard Market/);
+  assert.match(payment.data.error, /no longer available online/);
+  assert.equal((await call(`/tracking/${paid.data.order.code}`, { token: paid.data.trackingToken })).status, 200);
+  assert.equal((await call('/ops/branches/phoenix/visibility', { method: 'PATCH', token: auth.admin, data: { visibleOnline: false } })).status, 200);
+  const closed = await call('/catalog');
+  assert.deepEqual(closed.data.branches, []);
+  assert.equal(closed.data.branchId, null);
+  assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
+  assert.equal((await call('/ops/branches/phoenix/visibility', { method: 'PATCH', token: auth.admin, data: { visibleOnline: true } })).status, 200);
 });
 
 test('branch menu, pricing, collection and staff controls apply on the server', async () => {

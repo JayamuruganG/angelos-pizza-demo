@@ -3,13 +3,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, Utensils, X } from 'lucide-react';
-import { allergenNames, pickupBranch, categories, products as seedProducts } from '@/shared/seed.mjs';
+import { allergenNames, categories, trackingBranches, products as seedProducts } from '@/shared/seed.mjs';
 import type { Branch, Order, Product } from '@/shared/types';
 import { api, body, clock, connect, message, money } from './platform';
 import { Footer, Header } from './chrome';
 import { Button } from './ui/button';
 
-type Catalog = { branches: Branch[]; products: Product[] };
+type Catalog = { branches: Branch[]; branchId: string | null; products: Product[] };
 type Line = { id: string; variant?: string; quantity: number };
 type Receipt = { order: Order; trackingToken: string };
 type PaymentStep = { checkoutId: string; paymentToken: string; total: number; branchId: string };
@@ -19,6 +19,8 @@ const icons = [Pizza, Pizza, Pizza, Soup, Utensils, IceCreamBowl, CupSoda];
 const preferred = ['slices-margherita', 'slices-pepperoni', 'slices-meat-eater', 'slices-pesto-spud'];
 // Google Maps share embed for Angelo’s Pizza at Phoenix Yard Market, published by the restaurant.
 const pickupMap = 'https://www.google.com/maps/embed?pb=%211m18%211m12%211m3%211d2441.9609349306374%212d-7.118078660257476%213d52.26225442540635%212m3%211f0%212f0%213f0%213m2%211i1024%212i768%214f13.1%213m3%211m2%211s0x4842c7cdbe095a93%3A0xcd29710327f69b74%212sAngelo%27s+Pizza%215e0%213m2%211sit%212sit%214v1775226722395%215m2%211sit%212sit';
+const ardkeenMap = 'https://www.google.com/maps?output=embed&q=Ardkeen+Quality+Food+Store%2C+Ardkeen+Shopping+Centre%2C+Dunmore+Rd%2C+Farranshoneen%2C+Waterford%2C+X91+HP9W%2C+Ireland';
+const directions = (location: Branch) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${location.name}, ${location.address}`)}`;
 const cartKey = (line: Line) => `${line.id}:${line.variant ?? ''}`;
 
 const publishedAllergens: Record<number, string> = allergenNames;
@@ -49,7 +51,8 @@ export function Dialog({ label, children, onClose, drawer = false }: {
 }
 
 export function Storefront({ home }: { home: boolean }) {
-  const [catalog, setCatalog] = useState<Catalog>({ branches: [pickupBranch], products: seedProducts as Product[] });
+  const [catalog, setCatalog] = useState<Catalog>({ branches: [], branchId: null, products: seedProducts as Product[] });
+  const [shop, setShop] = useState('');
   const [cart, setCart] = useState<Line[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [filter, setFilter] = useState('slices');
@@ -59,7 +62,8 @@ export function Storefront({ home }: { home: boolean }) {
   const [variant, setVariant] = useState('');
   const [notice, setNotice] = useState('');
   const [catalogError, setCatalogError] = useState('');
-  const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogRequest, setCatalogRequest] = useState<string | null>(null);
+  const [checkoutLocation, setCheckoutLocation] = useState<Branch | null>(null);
   const [checkoutError, setCheckoutError] = useState('');
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -73,6 +77,7 @@ export function Storefront({ home }: { home: boolean }) {
     try {
       const stored = JSON.parse(localStorage.getItem('angelos-cart') ?? 'null');
       if (Array.isArray(stored?.lines)) setCart(stored.lines);
+      if (trackingBranches.some(({ id }) => id === stored?.branch)) setShop(stored.branch);
       const initial = new URLSearchParams(window.location.search).get('category');
       if (initial && categories.some(({ id }) => id === initial)) setFilter(initial);
     } catch {}
@@ -81,8 +86,8 @@ export function Storefront({ home }: { home: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (hydrated) localStorage.setItem('angelos-cart', JSON.stringify({ branch: pickupBranch.id, lines: cart }));
-  }, [cart, hydrated]);
+    if (hydrated) localStorage.setItem('angelos-cart', JSON.stringify({ branch: shop, lines: cart }));
+  }, [cart, shop, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -90,11 +95,12 @@ export function Storefront({ home }: { home: boolean }) {
     let latest = 0;
     const load = () => {
       const request = ++latest;
-      api<Catalog>('/catalog').then((data) => {
+      api<Catalog>(shop ? `/catalog?branch=${encodeURIComponent(shop)}` : '/catalog').then((data) => {
         if (current && request === latest) {
           setCatalog(data);
-          setCatalogReady(true);
+          setCatalogRequest(shop);
           setCatalogError('');
+          if (data.branchId !== (shop || null)) setShop(data.branchId ?? '');
         }
       }).catch(() => {
         if (current && request === latest) setCatalogError('The menu service is temporarily offline. Please refresh before checking out.');
@@ -105,20 +111,25 @@ export function Storefront({ home }: { home: boolean }) {
     socket.on('catalog:changed', load);
     load();
     return () => { current = false; socket.disconnect(); };
-  }, [hydrated]);
+  }, [shop, hydrated]);
 
-  const location = catalog.branches.find(({ id }) => id === pickupBranch.id) ?? pickupBranch;
-  const directions = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${location.name}, ${location.address}`)}`;
+  const location = catalog.branches.find(({ id }) => id === (shop || catalog.branchId));
   const bag = cart.map((line) => ({ ...line, product: catalog.products.find(({ id }) => id === line.id) }));
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = bag.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
-  const waitingForMenu = !catalogReady;
+  const waitingForMenu = catalogRequest === null || (catalogRequest !== shop && catalog.branchId !== (shop || null));
+  const locationChanged = !!checkoutLocation && checkoutLocation.id !== location?.id;
   const unavailable = bag.some((line) => !line.product || line.product.available === false || optionChanged(line.product, line.variant));
   const term = query.trim().toLowerCase();
   const matching = catalog.products.filter((item) => term ? item.name.toLowerCase().includes(term) : item.category === filter);
   const visible = home && filter === 'slices' && !term
     ? preferred.flatMap((id) => matching.filter((item) => item.id === id))
     : home ? matching.slice(0, 4) : matching;
+  const pickupSelector = location && catalog.branches.length > 1 && <label className="field pickup-selector">Pickup location
+    <select value={location.id} onChange={(event) => setShop(event.target.value)}>
+      {catalog.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}{branch.collectionEnabled ? '' : ' · Orders paused'}</option>)}
+    </select>
+  </label>;
 
   function flash(text: string) {
     if (noticeTimeout.current) clearTimeout(noticeTimeout.current);
@@ -155,7 +166,7 @@ export function Storefront({ home }: { home: boolean }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (requestBusy.current || !bag.length || waitingForMenu || unavailable) return;
+    if (requestBusy.current || !bag.length || waitingForMenu || unavailable || locationChanged || !location?.collectionEnabled) return;
     requestBusy.current = true;
     setBusy(true);
     setCheckoutError('');
@@ -163,7 +174,7 @@ export function Storefront({ home }: { home: boolean }) {
     const details = Object.fromEntries([...input].filter(([, value]) => String(value).trim())) as PickupDetails;
     setPickup(details);
     const payload = body({
-      branchId: pickupBranch.id, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
+      branchId: location.id, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
       customer: details, paymentMethod: 'demo', quotedTotal: total,
     });
     try {
@@ -230,7 +241,7 @@ export function Storefront({ home }: { home: boolean }) {
             <div className="hero-copy">
               <p className="eyebrow"><span /> ROMAN PIZZA IN WATERFORD</p>
               <h1>A little slice<br /><em>of heaven.</em></h1>
-              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Order as a guest and pick up at {location.name}.</p>
+              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Order as a guest for pickup in Waterford.</p>
               <div className="hero-actions">
                 <Button asChild><a href="#menu">Order for pickup <ArrowDown size={17} /></a></Button>
                 <Button asChild variant="outline"><a href="#pickup"><MapPin size={17} /> Pickup details</a></Button>
@@ -244,8 +255,8 @@ export function Storefront({ home }: { home: boolean }) {
         </section>
         <div className="collection-strip">
           <div className="wrap collection-inner">
-            <div className="collection-location"><span className="collection-icon"><MapPin size={21} /></span><div><small>COLLECTING FROM</small><strong>{location.name}</strong></div></div>
-            <span className="collection-time"><Clock3 size={17} /> {location.collectionEnabled ? `Allow about ${location.leadMinutes} min for demo collection` : 'Collection paused'}</span>
+            <div className="collection-location"><span className="collection-icon"><MapPin size={21} /></span><div><small>COLLECTING FROM</small><strong>{location?.name ?? (waitingForMenu ? 'Loading pickup locations…' : 'Online pickup unavailable')}</strong></div></div>
+            {location && <span className="collection-time"><Clock3 size={17} /> {location.collectionEnabled ? `Allow about ${location.leadMinutes} min for demo collection` : 'Collection paused'}</span>}
           </div>
         </div>
       </>}
@@ -253,8 +264,9 @@ export function Storefront({ home }: { home: boolean }) {
         <div className="section-head">
           <div><p className="eyebrow"><span /> THE MENU</p><h2>{home ? 'Find your slice.' : 'The Angelo’s menu.'}</h2></div>
           {home ? <Link href="/menu/" className="text-link">View full menu <ArrowRight size={18} /></Link> :
-            <span className="tracking-branch"><MapPin size={16} /> Pickup at {location.name}</span>}
+            location && catalog.branches.length === 1 && <span className="tracking-branch"><MapPin size={16} /> Pickup at {location.name}</span>}
         </div>
+        {pickupSelector}
         <div className="menu-tools">
           <nav className="category-scroller" aria-label="Menu categories">
             {categories.map(({ id, short }, index) => {
@@ -285,22 +297,23 @@ export function Storefront({ home }: { home: boolean }) {
           </details>}
       </section>
       {home && <section className="locations" id="pickup"><div className="wrap">
-        <p className="eyebrow"><span /> PICKUP LOCATION</p><h2>Pick up at Angelo’s.</h2>
-        <div className="branch-grid">
+        <p className="eyebrow"><span /> PICKUP {catalog.branches.length > 1 ? 'LOCATIONS' : 'LOCATION'}</p><h2>Pick up at Angelo’s.</h2>
+        {catalog.branches.map((branch) => <div className="branch-grid" key={branch.id}>
           <article className="branch-card">
             <MapPin size={24} />
             <div>
-              <h3>{location.name}</h3>
-              <p>{location.address}</p>
+              <h3>{branch.name}</h3>
+              <p>{branch.address}</p>
               <div className="branch-actions">
-                <Button asChild><a href={directions} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a></Button>
-                <Button asChild variant="outline"><a href="#menu">Order for pickup <ArrowRight size={16} /></a></Button>
+                <Button asChild><a href={directions(branch)} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a></Button>
+                {branch.collectionEnabled ? <Button asChild variant="outline"><a href="#menu" onClick={() => setShop(branch.id)}>Order for pickup <ArrowRight size={16} /></a></Button> : <span className="muted">Orders paused</span>}
               </div>
             </div>
           </article>
-          <iframe className="pickup-map" title="Google Maps pin for Angelo’s Pizza at Phoenix Yard Market"
-            src={pickupMap} loading="lazy" referrerPolicy="no-referrer" allowFullScreen />
-        </div>
+          <iframe className="pickup-map" title={`Google Maps pin for ${branch.name}`}
+            src={branch.id === 'ardkeen' ? ardkeenMap : pickupMap} loading="lazy" referrerPolicy="no-referrer" allowFullScreen />
+        </div>)}
+        {!catalog.branches.length && <p className="pickup-unavailable muted">{catalogError || (waitingForMenu ? 'Loading pickup locations…' : 'Online pickup is currently unavailable.')}</p>}
       </div></section>}
     </main>
     <Footer />
@@ -317,7 +330,8 @@ export function Storefront({ home }: { home: boolean }) {
       <Button className="wide-button" disabled={selected.available === false} onClick={() => add(selected, variant || undefined)}><Plus size={18} /> {selected.available === false ? 'Sold out' : `Add to bag · ${money(selected.price)}`}</Button>
     </Dialog>}
     {panel === 'bag' && <Dialog label="Your bag" onClose={close} drawer>
-      <div className="pickup-note"><MapPin size={20} /><div><strong>{location.name}</strong><small>{location.address}</small></div></div>
+      {pickupSelector}
+      {location && <div className="pickup-note"><MapPin size={20} /><div><strong>{location.name}</strong><small>{location.address}</small></div></div>}
       {bag.length ? <>
         <div className="bag-lines">{bag.map((line) => {
           const { product } = line;
@@ -329,28 +343,28 @@ export function Storefront({ home }: { home: boolean }) {
         </article>;
         })}</div>
         <div className="bag-total"><span>Subtotal</span><strong>{money(total)}</strong></div>
-        <Button className="wide-button" disabled={waitingForMenu || unavailable || !location.collectionEnabled || !!catalogError} onClick={() => { setCheckoutError(''); setPanel('checkout'); }}>Continue as guest <ArrowRight size={17} /></Button>
-        {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Update the items in your bag to continue.' : 'Collection is paused at this branch.')}</p>}
+        <Button className="wide-button" disabled={waitingForMenu || unavailable || !location?.collectionEnabled || !!catalogError} onClick={() => { if (location) { setCheckoutLocation(location); setCheckoutError(''); setPanel('checkout'); } }}>Continue as guest <ArrowRight size={17} /></Button>
+        {(catalogError || (!waitingForMenu && (unavailable || !location?.collectionEnabled))) && <p className="form-error">{catalogError || (!location ? 'Online pickup is currently unavailable.' : unavailable ? 'Update the items in your bag to continue.' : 'Collection is paused at this branch.')}</p>}
       </> : <div className="empty-state"><ShoppingBag size={31} /><h3>Your bag is empty</h3><p>Add some favourites from the menu.</p><Button onClick={close}>Back to the menu</Button></div>}
     </Dialog>}
-    {panel === 'checkout' && <Dialog label={receipt ? 'Pickup order confirmed' : payment ? 'Payment' : 'Guest pickup checkout'} onClose={close} drawer>
+    {panel === 'checkout' && checkoutLocation && <Dialog label={receipt ? 'Pickup order confirmed' : payment ? 'Payment' : 'Guest pickup checkout'} onClose={close} drawer>
       {receipt ? <div className="receipt">
         <span className="success-icon"><Check size={32} /></span><h3>{receipt.order.code}</h3>
-        <p>Estimated collection at {clock(receipt.order.collectionAt)} from {location.name}.</p>
-        <p className="muted">Collect when tracking shows <strong>Ready for collection</strong>. Bring this order reference to {location.address}.</p>
+        <p>Estimated collection at {clock(receipt.order.collectionAt)} from {checkoutLocation.name}.</p>
+        <p className="muted">Collect when tracking shows <strong>Ready for collection</strong>. Bring this order reference to {checkoutLocation.address}.</p>
         <Button asChild className="wide-button"><Link href={`/track/#${receipt.order.code}.${receipt.trackingToken}`}>Track your order <ArrowRight size={17} /></Link></Button>
-        <Button asChild variant="outline" className="wide-button"><a href={directions} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a></Button>
+        <Button asChild variant="outline" className="wide-button"><a href={directions(checkoutLocation)} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a></Button>
       </div> : payment ? <>
         <Button variant="ghost" className="back-button" onClick={() => { setPayment(null); setCheckoutError(''); }} disabled={busy}><ArrowLeft size={16} /> Back to pickup details</Button>
         <div className="pickup-note"><CreditCard size={20} /><div><strong>Test payment</strong><small>This test payment takes no money or card details.</small></div></div>
-        <p className="checkout-instructions muted">After payment, you’ll get a pickup reference and can track when your order is ready at {location.name}.</p>
+        <p className="checkout-instructions muted">After payment, you’ll get a pickup reference and can track when your order is ready at {checkoutLocation.name}.</p>
         <div className="bag-total"><span>Total</span><strong>{money(payment.total)}</strong></div>
         {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
         <Button className="wide-button" disabled={busy} onClick={() => pay('approved')}>{busy ? 'Checking payment…' : `Pay ${money(payment.total)} (test)`} <ArrowRight size={17} /></Button>
         <Button variant="ghost" className="wide-button" disabled={busy} onClick={() => pay('declined')}>Simulate declined payment</Button>
       </> : <>
         <Button variant="ghost" className="back-button" onClick={() => setPanel('bag')} disabled={busy}><ArrowLeft size={16} /> Back to bag</Button>
-        <div className="pickup-note"><LocateFixed size={20} /><div><strong>Collect at {location.name}</strong><small>{location.address}</small></div></div>
+        <div className="pickup-note"><LocateFixed size={20} /><div><strong>Collect at {checkoutLocation.name}</strong><small>{checkoutLocation.address}</small></div></div>
         <p className="checkout-instructions muted">No account needed. Enter a pickup name and keep your order reference for collection.</p>
         <form onSubmit={submit} className="order-form">
           <label className="field">Pickup name<input name="name" defaultValue={pickup.name} autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
@@ -358,8 +372,8 @@ export function Storefront({ home }: { home: boolean }) {
           <label className="field">Email <span>(optional)</span><input name="email" defaultValue={pickup.email} type="email" autoComplete="off" maxLength={120} placeholder="demo@example.com" /></label>
           <label className="field">Collection note <span>(optional)</span><textarea name="note" defaultValue={pickup.note} maxLength={240} rows={2} /></label>
           <div className="bag-total"><span>Total</span><strong>{money(total)}</strong></div>
-          {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
-          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || !location.collectionEnabled} type="submit">{busy ? 'Opening payment…' : `Continue to payment · ${money(total)}`} <ArrowRight size={17} /></Button>
+          {(checkoutError || locationChanged) && <p className="form-error" role="alert">{checkoutError || 'This pickup location is unavailable. Return to your bag to review another shop.'}</p>}
+          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || locationChanged || !location?.collectionEnabled} type="submit">{busy ? 'Opening payment…' : `Continue to payment · ${money(total)}`} <ArrowRight size={17} /></Button>
         </form>
       </>}
     </Dialog>}

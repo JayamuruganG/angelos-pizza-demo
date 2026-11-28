@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { ArrowUpRight, ShoppingBag } from 'lucide-react';
-import { pickupBranch } from '@/shared/seed.mjs';
 import { Button } from './ui/button';
 
 export function Header({ active, count, bag }: {
@@ -30,7 +29,7 @@ export function Footer() {
   return <footer className="site-footer">
     <div className="wrap footer-inner">
       <div><Link href="/" aria-label="Angelo’s Pizza home"><img src="/images/logo.png" width="178" height="44" alt="Angelo’s Pizza" /></Link><p>A little slice of heaven.</p></div>
-      <div><strong>Pickup in Waterford</strong><p>{pickupBranch.name}</p><a href="https://angelospizza.ie/">Visit the restaurant website <ArrowUpRight size={13} /></a></div>
+      <div><strong>Pickup in Waterford</strong><p><Link href="/#pickup">Pickup locations</Link></p><a href="https://angelospizza.ie/">Visit the restaurant website <ArrowUpRight size={13} /></a></div>
       <div><strong>Demo workspace</strong><p>Independent demonstration. Orders stay in the demo.</p><div className="footer-links"><Link href="/admin/">Staff dashboard</Link><Link href="/terminal/">DX8000 simulator</Link></div></div>
     </div>
   </footer>;

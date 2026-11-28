@@ -32,6 +32,7 @@ export function Operations({ mode }: { mode: Mode }) {
   const [initial, setInitial] = useState(false);
   const [tab, setTab] = useState<View>('overview');
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [shop, setShop] = useState('');
   const [orders, setOrders] = useState<Order[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -51,6 +52,7 @@ export function Operations({ mode }: { mode: Mode }) {
     setStaff([]);
     setProducts([]);
     setBranches([]);
+    setShop('');
     setOnline(false);
     setSelected(null);
     setNewOrders(0);
@@ -72,9 +74,11 @@ export function Operations({ mode }: { mode: Mode }) {
 
   const auth = session?.token;
   const role = session?.user.role;
+  const activeBranch = role === 'admin' ? shop || (terminal ? pickupBranch.id : '') : session?.user.branchId ?? '';
   useEffect(() => {
-    if (!terminal && role === 'admin' && new URLSearchParams(window.location.search).get('view') === 'menu') {
-      setTab('menu');
+    if (!terminal && role === 'admin') {
+      const view = new URLSearchParams(window.location.search).get('view');
+      if (view === 'menu' || view === 'branches') setTab(view);
     }
   }, [terminal, role]);
 
@@ -104,7 +108,7 @@ export function Operations({ mode }: { mode: Mode }) {
     let latest = 0;
     const load = () => {
       const request = ++latest;
-      api<Order[]>('/ops/orders', {}, auth)
+      api<Order[]>(`/ops/orders${activeBranch ? `?branch=${encodeURIComponent(activeBranch)}` : ''}`, {}, auth)
         .then((data) => { if (fresh && request === latest) setOrders(data); })
         .catch((problem) => { if (fresh && request === latest) handleError(problem); });
     };
@@ -114,7 +118,7 @@ export function Operations({ mode }: { mode: Mode }) {
     const socket = connect({ token: auth });
     socket.on('session:ready', () => { setOnline(true); load(); });
     socket.on('orders:changed', (event: { status: Status; branchId: string }) => {
-      if (event.branchId !== pickupBranch.id) return;
+      if (activeBranch && event.branchId !== activeBranch) return;
       if (event.status === 'new') setNewOrders((value) => value + 1);
       load();
     });
@@ -124,7 +128,7 @@ export function Operations({ mode }: { mode: Mode }) {
     const timer = setInterval(() => { if (!socket.connected) load(); }, 9000);
     load();
     return () => { fresh = false; clearInterval(timer); socket.disconnect(); };
-  }, [auth, handleError, loadManagement]);
+  }, [auth, activeBranch, handleError, loadManagement]);
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,14 +168,14 @@ export function Operations({ mode }: { mode: Mode }) {
         {error && <p className="form-error" role="alert">{error}</p>}
         <Button className="wide-button" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'} <ArrowRight size={17} /></Button>
       </form>
-      {demo && <p className="demo-credentials">Local account <code>{terminal ? pickupBranch.id : 'admin'}</code><br />Demo password <code>angelo-demo-2026</code></p>}
+      {demo && <p className="demo-credentials">Local account <code>{terminal ? 'phoenix / ardkeen' : 'admin'}</code><br />Demo password <code>angelo-demo-2026</code></p>}
     </section>
   </main>;
 
   const privileges = role === 'admin';
   const shownTabs = tabs.filter((entry) => privileges || ['overview', 'live', 'history'].includes(entry.id));
   const currentTab = shownTabs.some(({ id }) => id === tab) ? tab : 'overview';
-  const selectedBranch = branches.find((entry) => entry.id === pickupBranch.id);
+  const selectedBranch = branches.find((entry) => entry.id === activeBranch);
   const active = orders.filter((row) => !finalStatus(row));
   const chosen = orders.find((row) => row.id === selected);
   const list = (currentTab === 'live' ? active : orders.filter(finalStatus)).filter((row) => {
@@ -183,6 +187,7 @@ export function Operations({ mode }: { mode: Mode }) {
   if (terminal) return <main className="terminal-page">
     <div className="wrap terminal-wrap">
       <div className="terminal-heading"><div><Link href="/" className="back-link"><ArrowLeft size={17} /> Storefront</Link><p className="eyebrow"><span /> COLLECTION OPERATIONS</p><h1>DX8000 simulator.</h1><p className="muted">Manage the assigned branch’s incoming demo orders.</p></div><Button variant="outline" onClick={dismiss}><LogOut size={17} /> Sign out</Button></div>
+      {privileges && <label className="field terminal-shop">Shop<select value={activeBranch} onChange={(event) => setShop(event.target.value)}>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="terminal-device">
         <div className="terminal-bezel"><MonitorSmartphone size={17} /> AXIUM DX8000 <span>SIMULATOR</span></div>
@@ -215,11 +220,12 @@ export function Operations({ mode }: { mode: Mode }) {
         <span className={`connection ${online ? 'online' : ''}`}><Radio size={15} /> {online ? 'Live connection' : 'Connecting'}</span>
       </div></header>
       {error && <p className="form-error" role="alert">{error}</p>}
-      {(currentTab === 'live' || currentTab === 'history') && <div className="ops-filters">
-        <label className="field">Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Any status</option>{Object.entries(statuses).filter(([key]) => (currentTab === 'history') === ['completed', 'rejected'].includes(key)).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Order, customer or item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label>
+      {(currentTab === 'live' || currentTab === 'history' || (privileges && currentTab === 'overview')) && <div className="ops-filters">
+        {privileges && <label className="field">Shop<select value={shop} onChange={(event) => setShop(event.target.value)}><option value="">All shops</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
+        {currentTab !== 'overview' && <><label className="field">Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Any status</option>{Object.entries(statuses).filter(([key]) => (currentTab === 'history') === ['completed', 'rejected'].includes(key)).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Order, customer or item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label></>}
         {currentTab === 'history' && <Button variant="outline" onClick={() => exportReport(list, branches)} disabled={!list.length}>Export report</Button>}
       </div>}
-      {currentTab === 'overview' && <Overview orders={orders} branches={branches} select={setSelected} />}
+      {currentTab === 'overview' && <Overview orders={orders} branches={selectedBranch ? [selectedBranch] : branches} select={setSelected} />}
       {(currentTab === 'live' || currentTab === 'history') && <section className="surface ops-panel"><h2>{currentTab === 'live' ? `Open orders (${list.length})` : `Closed orders (${list.length})`}</h2><OrdersTable rows={list} branches={branches} select={setSelected} /></section>}
       {privileges && currentTab === 'menu' && <MenuManager branches={branches} products={products} token={auth} reload={loadManagement} />}
       {currentTab === 'branches' && <BranchManager branches={branches} token={auth} reload={loadManagement} />}

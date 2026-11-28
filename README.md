@@ -1,6 +1,6 @@
 # Angelo’s Pizza ordering demo
 
-An independent collection-ordering demonstration for Phoenix Yard Market, Waterford. Use fictional customer details. Customers order as guests with a pickup name and use their order reference to collect at Phoenix Yard Market. Phone and email are optional. Administrators can open the menu editor directly at `/admin/?view=menu` and manage hours or pause collection under **Pickup settings**. Guest checkout opens a separate test payment step. Only approved payments create an order, issue a pickup reference, and send the order to the Phoenix Yard queue for preparation.
+An independent collection-ordering demonstration for Angelo’s Pizza in Waterford. Use fictional customer details. Customers choose a visible pickup shop, order as guests and use their reference to collect. Administrators can show or hide Phoenix Yard Market and Ardkeen Shopping Centre under **Pickup settings** at `/admin/?view=branches`. Ardkeen starts hidden. A hidden shop keeps its existing orders and staff access. Guest checkout opens a separate test payment step. Only approved payments create an order, issue a pickup reference, and send the order to the selected shop.
 
 ## Run locally
 
@@ -18,6 +18,7 @@ Open [the storefront](http://127.0.0.1:4000/), [restaurant dashboard](http://127
 | --- | --- | --- |
 | Restaurant dashboard | `admin` | `angelo-demo-2026` |
 | Phoenix Yard simulator | `phoenix` | `angelo-demo-2026` |
+| Ardkeen simulator | `ardkeen` | `angelo-demo-2026` |
 
 For a full walkthrough, sign into the Phoenix Yard terminal and the dashboard in separate browser tabs. Place an order at Phoenix Yard and confirm it appears in the queue. Open the tracking link, then accept, prepare, mark ready, and mark collected in the terminal. Check the admin history and use the report export.
 
