@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowLeft, ArrowRight, Check, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, Utensils, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, Utensils, X } from 'lucide-react';
 import { allergenNames, pickupBranch, categories, products as seedProducts } from '@/shared/seed.mjs';
 import type { Branch, Order, Product } from '@/shared/types';
 import { api, body, clock, connect, message, money } from './platform';
@@ -17,6 +17,8 @@ type PickupDetails = { name?: string; phone?: string; email?: string; note?: str
 type Panel = 'bag' | 'checkout' | 'product' | null;
 const icons = [Pizza, Pizza, Pizza, Soup, Utensils, IceCreamBowl, CupSoda];
 const preferred = ['slices-margherita', 'slices-pepperoni', 'slices-meat-eater', 'slices-pesto-spud'];
+// Google Maps share embed for Angelo’s Pizza at Phoenix Yard Market, published by the restaurant.
+const pickupMap = 'https://www.google.com/maps/embed?pb=%211m18%211m12%211m3%211d2441.9609349306374%212d-7.118078660257476%213d52.26225442540635%212m3%211f0%212f0%213f0%213m2%211i1024%212i768%214f13.1%213m3%211m2%211s0x4842c7cdbe095a93%3A0xcd29710327f69b74%212sAngelo%27s+Pizza%215e0%213m2%211sit%212sit%214v1775226722395%215m2%211sit%212sit';
 const cartKey = (line: Line) => `${line.id}:${line.variant ?? ''}`;
 
 const publishedAllergens: Record<number, string> = allergenNames;
@@ -106,6 +108,7 @@ export function Storefront({ home }: { home: boolean }) {
   }, [hydrated]);
 
   const location = catalog.branches.find(({ id }) => id === pickupBranch.id) ?? pickupBranch;
+  const directions = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${location.name}, ${location.address}`)}`;
   const bag = cart.map((line) => ({ ...line, product: catalog.products.find(({ id }) => id === line.id) }));
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = bag.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
@@ -283,7 +286,21 @@ export function Storefront({ home }: { home: boolean }) {
       </section>
       {home && <section className="locations" id="pickup"><div className="wrap">
         <p className="eyebrow"><span /> PICKUP LOCATION</p><h2>Pick up at Angelo’s.</h2>
-        <div className="branch-grid"><article className="branch-card"><MapPin size={24} /><div><h3>{location.name}</h3><p>{location.address}</p><Button asChild variant="outline"><a href="#menu">Order for pickup <ArrowRight size={16} /></a></Button></div></article></div>
+        <div className="branch-grid">
+          <article className="branch-card">
+            <MapPin size={24} />
+            <div>
+              <h3>{location.name}</h3>
+              <p>{location.address}</p>
+              <div className="branch-actions">
+                <Button asChild><a href={directions} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a></Button>
+                <Button asChild variant="outline"><a href="#menu">Order for pickup <ArrowRight size={16} /></a></Button>
+              </div>
+            </div>
+          </article>
+          <iframe className="pickup-map" title="Google Maps pin for Angelo’s Pizza at Phoenix Yard Market"
+            src={pickupMap} loading="lazy" referrerPolicy="no-referrer" allowFullScreen />
+        </div>
       </div></section>}
     </main>
     <Footer />
@@ -322,6 +339,7 @@ export function Storefront({ home }: { home: boolean }) {
         <p>Estimated collection at {clock(receipt.order.collectionAt)} from {location.name}.</p>
         <p className="muted">Collect when tracking shows <strong>Ready for collection</strong>. Bring this order reference to {location.address}.</p>
         <Button asChild className="wide-button"><Link href={`/track/#${receipt.order.code}.${receipt.trackingToken}`}>Track your order <ArrowRight size={17} /></Link></Button>
+        <Button asChild variant="outline" className="wide-button"><a href={directions} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a></Button>
       </div> : payment ? <>
         <Button variant="ghost" className="back-button" onClick={() => { setPayment(null); setCheckoutError(''); }} disabled={busy}><ArrowLeft size={16} /> Back to pickup details</Button>
         <div className="pickup-note"><CreditCard size={20} /><div><strong>Test payment</strong><small>This test payment takes no money or card details.</small></div></div>

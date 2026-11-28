@@ -184,6 +184,7 @@ export async function createPlatform(env = process.env) {
     contentSecurityPolicy: { directives: {
       scriptSrc: ["'self'", "'unsafe-inline'"],
       connectSrc: ["'self'", ...endpoint(env.NEXT_PUBLIC_API_ORIGIN), ...endpoint(env.NEXT_PUBLIC_SOCKET_URL)],
+      frameSrc: ['https://www.google.com/maps/embed'],
       upgradeInsecureRequests: localhost ? null : [],
     } },
   }));
