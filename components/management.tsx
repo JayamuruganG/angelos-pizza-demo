@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { Check, Search, UserPlus } from 'lucide-react';
+import { Check, Plus, Search, UserPlus } from 'lucide-react';
 import { categories } from '@/shared/seed.mjs';
 import type { Branch, Product, Staff } from '@/shared/types';
 import { api, body, message, money } from './platform';
@@ -14,10 +14,45 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [savingNewItem, setSavingNewItem] = useState(false);
   const branch = selected || branches[0]?.id || '';
+
+  async function addItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setSavingNewItem(true);
+    setAddError('');
+    setAnnouncement('');
+    try {
+      const item = await api<Product>('/ops/products', { method: 'POST', body: body(menuItemDetails(form)) }, token);
+      setQuery(item.name);
+      setAdding(false);
+      setAnnouncement(`${item.name} added to the menu at all branches.`);
+      await reload();
+    } catch (problem) {
+      setAddError(message(problem));
+    } finally {
+      setSavingNewItem(false);
+    }
+  }
+
   return <section className="surface ops-panel">
-    <h2>Edit menu items</h2>
+    <div className="panel-heading">
+      <h2>Menu items</h2>
+      <Button onClick={() => { setAddError(''); setAdding(true); }} disabled={adding}><Plus size={17} /> Add menu item</Button>
+    </div>
     <p className="muted">Set prices and availability by branch. Editing item details or deleting an item applies to all branches.</p>
+    {adding && <form className="order-form staff-editor" aria-label="New menu item" onSubmit={addItem}>
+      <p className="muted">New items are available at all branches. You can change availability for each branch after saving.</p>
+      <MenuItemFields />
+      {addError && <p role="alert" className="form-error">{addError}</p>}
+      <div className="order-actions">
+        <Button type="submit" disabled={savingNewItem}>{savingNewItem ? 'Adding item…' : 'Save new item'}</Button>
+        <Button variant="outline" disabled={savingNewItem} onClick={() => setAdding(false)}>Cancel</Button>
+      </div>
+    </form>}
     <div className="ops-filters">
       <label className="field">Branch<select value={branch} onChange={(event) => setSelected(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
       <label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Menu item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label>
@@ -27,6 +62,22 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       <MenuRow key={`${item.id}:${branch}`} item={item} branch={branch} token={token} reload={reload} announce={setAnnouncement} />
     )}</div>
   </section>;
+}
+
+function menuItemDetails(form: FormData) {
+  return {
+    name: form.get('name'),
+    category: form.get('category'),
+    price: Math.round(Number(form.get('basePrice')) * 100),
+  };
+}
+
+function MenuItemFields({ item }: { item?: Product }) {
+  return <>
+    <label className="field">Item name<input name="name" required minLength={2} maxLength={100} defaultValue={item?.name} /></label>
+    <label className="field">Category<select name="category" defaultValue={item?.category}>{categories.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
+    <label className="field">Base price €<input name="basePrice" type="number" required min="0.01" max="500" step="0.01" defaultValue={item ? (item.price / 100).toFixed(2) : undefined} /></label>
+  </>;
 }
 
 function MenuRow({ item, branch, token, reload, announce }: { item: Product; branch: string; token: string; reload: () => Promise<void>; announce: (message: string) => void }) {
@@ -41,9 +92,7 @@ function MenuRow({ item, branch, token, reload, announce }: { item: Product; bra
     const form = new FormData(event.currentTarget);
     setBusy(true); setError(''); setNotice('');
     try {
-      await api(`/ops/products/${item.id}/details`, { method: 'PATCH', body: body({
-        name: form.get('name'), category: form.get('category'), price: Math.round(Number(form.get('basePrice')) * 100),
-      }) }, token);
+      await api(`/ops/products/${item.id}/details`, { method: 'PATCH', body: body(menuItemDetails(form)) }, token);
       setEditing(false);
       setNotice('Item updated');
       await reload();
@@ -84,9 +133,7 @@ function MenuRow({ item, branch, token, reload, announce }: { item: Product; bra
       <Button variant="outline" disabled={busy} onClick={() => { setConfirmDelete(true); setEditing(false); setError(''); }} aria-label={`Delete ${item.name}`}>Delete item</Button>
     </div>
     {editing && <form className="order-form staff-editor" onSubmit={changeDetails}>
-      <label className="field">Item name<input name="name" required minLength={2} maxLength={100} defaultValue={item.name} /></label>
-      <label className="field">Category<select name="category" defaultValue={item.category}>{categories.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label className="field">Base price €<input name="basePrice" type="number" required min="0.01" max="500" step="0.01" defaultValue={(item.price / 100).toFixed(2)} /></label>
+      <MenuItemFields item={item} />
       <Button disabled={busy} type="submit">Save item</Button>
     </form>}
     {confirmDelete && <div className="staff-editor">

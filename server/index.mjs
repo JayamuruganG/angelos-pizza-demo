@@ -374,6 +374,20 @@ export async function createPlatform(env = process.env) {
   app.get('/api/ops/products', requireOps, adminOnly, async (_req, res) => {
     res.json((await store.find('products')).filter((product) => !product.deletedAt));
   });
+  app.post('/api/ops/products', requireOps, adminOnly, async (req, res) => {
+    const details = menuDetails.parse(req.body);
+    const product = {
+      id: randomUUID(),
+      ...details,
+      image: '/images/wings.png',
+      allergens: null,
+      variants: [],
+      overrides: {},
+    };
+    if (!await store.insert('products', product)) throw invalid(409, 'Could not add this menu item. Please try again.');
+    io.emit('catalog:changed');
+    res.status(201).json(product);
+  });
   app.patch('/api/ops/products/:productId/details', requireOps, adminOnly, async (req, res) => {
     const details = menuDetails.parse(req.body);
     const current = await store.get('products', id.parse(req.params.productId));

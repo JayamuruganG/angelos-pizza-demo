@@ -157,7 +157,7 @@ test('branch menu, pricing, collection and staff controls apply on the server', 
   await call(route, { method: 'PATCH', token: auth.admin, data: { branchId: 'phoenix', available: true } });
 });
 
-test('only admins can edit or delete menu items and guest checkout remains public', async () => {
+test('only admins can create, edit or delete menu items and guest checkout remains public', async () => {
   const username = `staff-${randomUUID().slice(0, 8)}`;
   const staff = await call('/ops/staff', {
     method: 'POST', token: auth.admin,
@@ -165,21 +165,36 @@ test('only admins can edit or delete menu items and guest checkout remains publi
   });
   assert.equal(staff.status, 201);
   const staffToken = await login(username, 'test-staff-password');
-  const productId = 'slices-margherita';
-  const route = `/ops/products/${productId}`;
-  const details = { name: 'Test Margherita', category: 'slices', price: 550 };
+  const menuRoute = '/ops/products';
+  const seededRoute = `${menuRoute}/slices-margherita`;
+  const newItem = { name: 'Test Garlic Dip', category: 'dips', price: 150 };
   for (const token of [undefined, staffToken, auth.phoenix]) {
     const status = token ? 403 : 401;
-    assert.equal((await call('/ops/products', { token })).status, status);
-    assert.equal((await call(`${route}/details`, { method: 'PATCH', token, data: details })).status, status);
-    assert.equal((await call(route, { method: 'PATCH', token, data: { branchId: 'phoenix', available: false } })).status, status);
-    assert.equal((await call(route, { method: 'DELETE', token })).status, status);
+    assert.equal((await call(menuRoute, { token })).status, status);
+    assert.equal((await call(menuRoute, { method: 'POST', token, data: newItem })).status, status);
+    assert.equal((await call(`${seededRoute}/details`, { method: 'PATCH', token, data: newItem })).status, status);
+    assert.equal((await call(seededRoute, { method: 'PATCH', token, data: { branchId: 'phoenix', available: false } })).status, status);
+    assert.equal((await call(seededRoute, { method: 'DELETE', token })).status, status);
   }
+  assert.equal((await call(menuRoute, { method: 'POST', token: auth.admin, data: { ...newItem, price: 0 } })).status, 400);
+  const created = await call(menuRoute, { method: 'POST', token: auth.admin, data: newItem });
+  assert.equal(created.status, 201);
+  const productId = created.data.id;
+  assert.ok(productId);
+  assert.equal((await call(menuRoute, { token: auth.admin })).data.some(({ id }) => id === productId), true);
+  for (const branchId of ['phoenix', 'ardkeen']) {
+    const catalog = await call(`/catalog?branch=${branchId}`);
+    const item = catalog.data.products.find(({ id }) => id === productId);
+    assert.deepEqual({ name: item.name, category: item.category, price: item.price }, newItem);
+    assert.equal(item.available, true);
+  }
+  const route = `${menuRoute}/${productId}`;
+  const details = { ...newItem, name: 'Test Roasted Garlic Dip', price: 175 };
   const changed = await call(`${route}/details`, { method: 'PATCH', token: auth.admin, data: details });
   assert.equal(changed.status, 200);
   assert.equal(changed.data.name, details.name);
 
-  const guest = { ...checkout('phoenix'), customer: { name: 'Guest Customer' } };
+  const guest = { ...checkout('phoenix'), items: [{ productId, quantity: 1 }], customer: { name: 'Guest Customer' } };
   const order = await placeOrder({ data: guest, key: randomUUID() });
   assert.equal(order.status, 201);
   assert.equal(order.data.order.items[0].name, details.name);
@@ -187,7 +202,7 @@ test('only admins can edit or delete menu items and guest checkout remains publi
   assert.equal((await call(route, { method: 'DELETE', token: auth.admin })).status, 200);
   const catalog = await call('/catalog');
   assert.equal(catalog.data.products.some(({ id }) => id === productId), false);
-  assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
+  assert.equal((await placeOrder({ data: guest, key: randomUUID() })).status, 409);
   const tracking = await call(`/tracking/${order.data.order.code}`, { token: order.data.trackingToken });
   assert.equal(tracking.data.items[0].name, details.name);
 });
