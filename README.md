@@ -1,6 +1,6 @@
 # Angelo’s Pizza ordering demo
 
-An independent collection-ordering demonstration for Phoenix Yard Market and Ardkeen Shopping Centre, Waterford. Use fictional customer details. Customers order as guests and use their order reference to collect at their chosen restaurant. Checkout records a simulated payment and places an order in the demo branch queue.
+An independent collection-ordering demonstration for Phoenix Yard Market and Ardkeen Shopping Centre, Waterford. Use fictional customer details. Customers order as guests with a pickup name and use their order reference to collect at their chosen restaurant. Phone and email are optional. Administrators can open the menu editor directly at `/admin/?view=menu`. Checkout records a simulated payment and places an order in the demo branch queue.
 
 ## Run locally
 

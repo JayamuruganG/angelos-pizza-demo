@@ -164,13 +164,15 @@ test('only admins can edit or delete menu items and guest checkout remains publi
     const status = token ? 403 : 401;
     assert.equal((await call('/ops/products', { token })).status, status);
     assert.equal((await call(`${route}/details`, { method: 'PATCH', token, data: details })).status, status);
+    assert.equal((await call(route, { method: 'PATCH', token, data: { branchId: 'phoenix', available: false } })).status, status);
     assert.equal((await call(route, { method: 'DELETE', token })).status, status);
   }
   const changed = await call(`${route}/details`, { method: 'PATCH', token: auth.admin, data: details });
   assert.equal(changed.status, 200);
   assert.equal(changed.data.name, details.name);
 
-  const order = await call('/orders', { method: 'POST', data: checkout('phoenix'), key: randomUUID() });
+  const guest = { ...checkout('phoenix'), customer: { name: 'Guest Customer' } };
+  const order = await call('/orders', { method: 'POST', data: guest, key: randomUUID() });
   assert.equal(order.status, 201);
   assert.equal(order.data.order.items[0].name, details.name);
   assert.equal(order.data.order.items[0].unitPrice, details.price);

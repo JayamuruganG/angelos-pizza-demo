@@ -16,7 +16,8 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
   const [announcement, setAnnouncement] = useState('');
   const branch = selected || branches[0]?.id || '';
   return <section className="surface ops-panel">
-    <h2>Branch menu settings</h2>
+    <h2>Edit menu items</h2>
+    <p className="muted">Set prices and availability by branch. Editing item details or deleting an item applies to all branches.</p>
     <div className="ops-filters">
       <label className="field">Branch<select value={branch} onChange={(event) => setSelected(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
       <label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Menu item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label>

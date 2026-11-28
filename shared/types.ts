@@ -15,6 +15,6 @@ export type Order = {
   id: string; code: string; branchId: string; status: Status; payment: { state: 'demo_paid'; reference: string };
   items: OrderItem[]; total: number; createdAt: string; collectionAt: string;
   history: { status: Status; at: string }[];
-  customer?: { name: string; phone: string; email?: string; note?: string };
+  customer?: { name: string; phone?: string; email?: string; note?: string };
 };
 export type Staff = { id: string; username: string; name: string; role: 'admin' | 'staff' | 'terminal'; branchId?: string; terminalId?: string; active: boolean };

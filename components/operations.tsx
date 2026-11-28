@@ -15,7 +15,7 @@ type Session = { token: string; user: Staff };
 type View = 'overview' | 'live' | 'history' | 'menu' | 'branches' | 'staff';
 const tabs = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard }, { id: 'live', label: 'Live orders', Icon: Activity },
-  { id: 'history', label: 'Order history', Icon: ClipboardList }, { id: 'menu', label: 'Menu management', Icon: Pizza },
+  { id: 'history', label: 'Order history', Icon: ClipboardList }, { id: 'menu', label: 'Manage menu', Icon: Pizza },
   { id: 'branches', label: 'Branches & terminals', Icon: MapPin }, { id: 'staff', label: 'Staff', Icon: Users },
 ] as const;
 const actions: Partial<Record<Status, string>> = { accepted: 'Accept order', rejected: 'Decline order', preparing: 'Start preparing', ready: 'Mark ready', completed: 'Mark collected' };
@@ -76,6 +76,11 @@ export function Operations({ mode }: { mode: Mode }) {
   const role = session?.user.role;
   const userBranch = session?.user.branchId;
   const activeBranch = role === 'admin' ? branch : userBranch ?? '';
+  useEffect(() => {
+    if (!terminal && role === 'admin' && new URLSearchParams(window.location.search).get('view') === 'menu') {
+      setTab('menu');
+    }
+  }, [terminal, role]);
   useEffect(() => {
     if (!terminal || role !== 'admin' || branch || !branches.length) return;
     setBranch(branches[0].id);
@@ -156,7 +161,7 @@ export function Operations({ mode }: { mode: Mode }) {
   if (!initial) return <main className="ops-login"><p role="status">Opening Angelo’s workspace…</p></main>;
   if (!session || !auth) return <main className="ops-login">
     <section className="surface login-card">
-      <Link href="/" className="back-link"><ArrowLeft size={17} /> Back to Angelo’s</Link>
+      <Link href="/menu/" className="back-link"><ArrowLeft size={17} /> Order food as a guest</Link>
       <img src="/images/logo.png" alt="Angelo’s Pizza" className="ops-logo" />
       <p className="eyebrow"><span /> DEMO WORKSPACE</p>
       <h1>{terminal ? 'DX8000 simulator' : 'Restaurant dashboard'}</h1>
@@ -173,10 +178,11 @@ export function Operations({ mode }: { mode: Mode }) {
 
   const privileges = role === 'admin';
   const shownTabs = tabs.filter((entry) => privileges || ['overview', 'live', 'history'].includes(entry.id));
+  const currentTab = shownTabs.some(({ id }) => id === tab) ? tab : 'overview';
   const selectedBranch = branches.find((entry) => entry.id === activeBranch);
   const active = orders.filter((row) => !finalStatus(row));
   const chosen = orders.find((row) => row.id === selected);
-  const list = (tab === 'live' ? active : orders.filter(finalStatus)).filter((row) => {
+  const list = (currentTab === 'live' ? active : orders.filter(finalStatus)).filter((row) => {
     const needle = query.trim().toLowerCase();
     const match = [row.code, row.customer?.name, row.customer?.phone, ...row.items.map(({ name }) => name)].some((value) => value?.toLowerCase().includes(needle));
     return match && (!status || row.status === status);
@@ -209,22 +215,25 @@ export function Operations({ mode }: { mode: Mode }) {
     <aside className="ops-sidebar">
       <Link href="/" className="sidebar-logo"><img src="/images/logo.png" alt="Angelo’s Pizza" /></Link>
       <p className="sidebar-caption">RESTAURANT OPERATIONS</p>
-      <nav aria-label="Dashboard navigation">{shownTabs.map(({ id, label, Icon }) => <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => { setTab(id); setStatus(''); setQuery(''); setSelected(null); if (id === 'live') setNewOrders(0); }}><Icon size={19} /> <span>{label}</span>{id === 'live' && newOrders > 0 && <b>{newOrders}</b>}</button>)}</nav>
+      <nav aria-label="Dashboard navigation">{shownTabs.map(({ id, label, Icon }) => <button key={id} type="button" aria-current={currentTab === id ? 'page' : undefined} onClick={() => { setTab(id); setStatus(''); setQuery(''); setSelected(null); if (id === 'live') setNewOrders(0); }}><Icon size={19} /> <span>{label}</span>{id === 'live' && newOrders > 0 && <b>{newOrders}</b>}</button>)}</nav>
       <div className="sidebar-footer"><Link href="/terminal/"><MonitorSmartphone size={18} /> DX8000 simulator</Link><Button variant="ghost" onClick={dismiss}><LogOut size={17} /> Sign out</Button></div>
     </aside>
     <div className="ops-content">
-      <header className="ops-header"><div><p className="eyebrow"><span /> WATERFORD · DEMO WORKSPACE</p><h1>{shownTabs.find(({ id }) => id === tab)?.label}</h1></div><span className={`connection ${online ? 'online' : ''}`}><Radio size={15} /> {online ? 'Live connection' : 'Connecting'}</span></header>
+      <header className="ops-header"><div><p className="eyebrow"><span /> WATERFORD · DEMO WORKSPACE</p><h1>{shownTabs.find(({ id }) => id === currentTab)?.label}</h1></div><div className="ops-header-actions">
+        {privileges && currentTab === 'overview' && <Button variant="outline" onClick={() => setTab('menu')}><Pizza size={16} /> Manage menu</Button>}
+        <span className={`connection ${online ? 'online' : ''}`}><Radio size={15} /> {online ? 'Live connection' : 'Connecting'}</span>
+      </div></header>
       {error && <p className="form-error" role="alert">{error}</p>}
-      {['overview', 'live', 'history'].includes(tab) && <div className="ops-filters">
+      {['overview', 'live', 'history'].includes(currentTab) && <div className="ops-filters">
         {privileges && <label className="field">Branch<select value={branch} onChange={(event) => setBranch(event.target.value)}><option value="">All locations</option>{branches.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>}
-        {tab !== 'overview' && <><label className="field">Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Any status</option>{Object.entries(statuses).filter(([key]) => (tab === 'history') === ['completed', 'rejected'].includes(key)).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Order, customer or item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label></>}
-        {tab === 'history' && <Button variant="outline" onClick={() => exportReport(list, branches)} disabled={!list.length}>Export report</Button>}
+        {currentTab !== 'overview' && <><label className="field">Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Any status</option>{Object.entries(statuses).filter(([key]) => (currentTab === 'history') === ['completed', 'rejected'].includes(key)).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label><label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Order, customer or item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label></>}
+        {currentTab === 'history' && <Button variant="outline" onClick={() => exportReport(list, branches)} disabled={!list.length}>Export report</Button>}
       </div>}
-      {tab === 'overview' && <Overview orders={orders} branches={activeBranch ? branches.filter((item) => item.id === activeBranch) : branches} select={setSelected} />}
-      {(tab === 'live' || tab === 'history') && <section className="surface ops-panel"><h2>{tab === 'live' ? `Open orders (${list.length})` : `Closed orders (${list.length})`}</h2><OrdersTable rows={list} branches={branches} select={setSelected} /></section>}
-      {privileges && tab === 'menu' && <MenuManager branches={branches} products={products} token={auth} reload={loadManagement} />}
-      {tab === 'branches' && <BranchManager branches={branches} token={auth} reload={loadManagement} />}
-      {tab === 'staff' && <StaffManager branches={branches} staff={staff} userId={session.user.id} token={auth} reload={loadManagement} />}
+      {currentTab === 'overview' && <Overview orders={orders} branches={activeBranch ? branches.filter((item) => item.id === activeBranch) : branches} select={setSelected} />}
+      {(currentTab === 'live' || currentTab === 'history') && <section className="surface ops-panel"><h2>{currentTab === 'live' ? `Open orders (${list.length})` : `Closed orders (${list.length})`}</h2><OrdersTable rows={list} branches={branches} select={setSelected} /></section>}
+      {privileges && currentTab === 'menu' && <MenuManager branches={branches} products={products} token={auth} reload={loadManagement} />}
+      {currentTab === 'branches' && <BranchManager branches={branches} token={auth} reload={loadManagement} />}
+      {currentTab === 'staff' && <StaffManager branches={branches} staff={staff} userId={session.user.id} token={auth} reload={loadManagement} />}
     </div>
     {chosen && <Dialog label={chosen.code} drawer onClose={() => setSelected(null)}>{error && <p className="form-error" role="alert">{error}</p>}<OrderDetail order={chosen} branches={branches} advance={advance} busy={busy} /></Dialog>}
   </main>;
@@ -241,7 +250,7 @@ function OrderDetail({ order, branches, advance, busy }: { order: Order; branche
   return <div className="order-detail">
     <div className="order-detail-head"><strong>{order.code}</strong><StatusBadge status={order.status} /></div>
     <div className="pickup-note"><MapPin size={19} /><div><strong>{branches.find(({ id }) => id === order.branchId)?.name}</strong><small>Estimated collection {clock(order.collectionAt)}</small></div></div>
-    {order.customer && <div className="customer-info"><strong>{order.customer.name}</strong><span>{order.customer.phone}{order.customer.email && ` · ${order.customer.email}`}</span>{order.customer.note && <p>{order.customer.note}</p>}</div>}
+    {order.customer && <div className="customer-info"><strong>{order.customer.name}</strong>{(order.customer.phone || order.customer.email) && <span>{[order.customer.phone, order.customer.email].filter(Boolean).join(' · ')}</span>}{order.customer.note && <p>{order.customer.note}</p>}</div>}
     {order.items.map((item) => <div className="summary-line" key={`${item.productId}:${item.variant}`}><span>{item.quantity} × {item.name}{item.variant && <small>{item.variant}</small>}<small>{categories.find(({ id }) => id === item.category)?.short} · {money(item.unitPrice)} each</small></span><b>{money(item.unitPrice * item.quantity)}</b></div>)}
     <div className="bag-total"><span>Total</span><strong>{money(order.total)}</strong></div>
     <p className="muted">Payment · Demo paid</p>

@@ -31,7 +31,7 @@ const orderSchema = z.object({
   items: z.array(z.object({ productId: id, quantity: z.number().int().min(1).max(20), variant: z.string().max(60).optional() })).min(1).max(50),
   customer: z.object({
     name: z.string().trim().min(2).max(80),
-    phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,22}$/).refine((value) => value.replace(/\D/g, '').length >= 7),
+    phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,22}$/).refine((value) => value.replace(/\D/g, '').length >= 7).optional(),
     email: z.email().max(120).optional(),
     note: z.string().trim().max(240).optional(),
   }),

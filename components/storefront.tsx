@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
 import { branches as seedBranches, categories, products as seedProducts } from '@/shared/seed.mjs';
 import type { Branch, Order, Product } from '@/shared/types';
 import { api, body, clock, connect, message, money } from './platform';
@@ -156,7 +156,7 @@ export function Storefront({ home }: { home: boolean }) {
     const payload = body({
       branchId: branch, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
       customer: {
-        name: input.get('name'), phone: input.get('phone'),
+        name: input.get('name'), phone: input.get('phone') || undefined,
         email: input.get('email') || undefined, note: input.get('note') || undefined,
       },
       paymentMethod: 'demo', quotedTotal: total,
@@ -199,9 +199,9 @@ export function Storefront({ home }: { home: boolean }) {
             <div className="hero-copy">
               <p className="eyebrow"><span /> ROMAN PIZZA IN WATERFORD</p>
               <h1>A little slice<br /><em>of heaven.</em></h1>
-              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Pick your favourites and collect them from Angelo’s in Waterford.</p>
+              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Order as a guest and pick up at Phoenix Yard Market or Ardkeen Shopping Centre.</p>
               <div className="hero-actions">
-                <Button asChild><a href="#menu">Explore the menu <ArrowDown size={17} /></a></Button>
+                <Button asChild><a href="#menu">Order for pickup <ArrowDown size={17} /></a></Button>
                 <Button variant="outline" onClick={() => setPanel('branch')}><MapPin size={17} /> Choose location</Button>
               </div>
             </div>
@@ -251,11 +251,14 @@ export function Storefront({ home }: { home: boolean }) {
       </section>
       {home && <section className="locations"><div className="wrap">
         <p className="eyebrow"><span /> OUR WATERFORD LOCATIONS</p><h2>Pick up at Angelo’s.</h2>
-        <div className="branch-grid">{catalog.branches.map((item) => <article key={item.id} className="branch-card"><MapPin size={24} /><div><h3>{item.name}</h3><p>{item.address}</p><Button variant="outline" onClick={() => { setBranch(item.id); setPanel('bag'); }}>Collect here <ArrowRight size={16} /></Button></div></article>)}</div>
+        <div className="branch-grid">{catalog.branches.map((item) => <article key={item.id} className="branch-card"><MapPin size={24} /><div><h3>{item.name}</h3><p>{item.address}</p><Button variant="outline" onClick={() => { setBranch(item.id); document.getElementById('menu')?.scrollIntoView({ block: 'start' }); }}>Order from here <ArrowRight size={16} /></Button></div></article>)}</div>
       </div></section>}
     </main>
     <Footer />
-    {notice && <div className="toast" role="status"><Check size={19} /> {notice}</div>}
+    {count > 0 && !panel && <div className="pickup-order-bar">
+      <Button onClick={() => setPanel('bag')}><ShoppingBag size={18} /> Review pickup order <span>{count} {count === 1 ? 'item' : 'items'} · {money(total)}</span></Button>
+    </div>}
+    {notice && <div className={`toast ${count > 0 && !panel ? 'toast-above-order' : ''}`} role="status"><Check size={19} /> {notice}</div>}
     {panel === 'branch' && <Dialog label="Choose your collection branch" onClose={close}>
       <p className="muted">Menu prices and availability can vary by branch.</p>
       <div className="branch-options">{catalog.branches.map((item) => <button key={item.id} className={`branch-option ${item.id === branch ? 'chosen' : ''}`} onClick={() => { setBranch(item.id); close(); }}>
@@ -282,11 +285,11 @@ export function Storefront({ home }: { home: boolean }) {
         </article>;
         })}</div>
         <div className="bag-total"><span>Subtotal</span><strong>{money(total)}</strong></div>
-        <Button className="wide-button" disabled={waitingForMenu || unavailable || !location.collectionEnabled || !!catalogError} onClick={() => { setCheckoutError(''); setPanel('checkout'); }}>Continue to checkout <ArrowRight size={17} /></Button>
+        <Button className="wide-button" disabled={waitingForMenu || unavailable || !location.collectionEnabled || !!catalogError} onClick={() => { setCheckoutError(''); setPanel('checkout'); }}>Continue as guest <ArrowRight size={17} /></Button>
         {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Remove unavailable items to continue.' : 'Collection is paused at this branch.')}</p>}
       </> : <div className="empty-state"><ShoppingBag size={31} /><h3>Your bag is empty</h3><p>Add some favourites from the menu.</p><Button onClick={close}>Back to the menu</Button></div>}
     </Dialog>}
-    {panel === 'checkout' && <Dialog label={receipt ? 'Demo order placed' : 'Collection checkout'} onClose={close} drawer>
+    {panel === 'checkout' && <Dialog label={receipt ? 'Demo order placed' : 'Guest pickup checkout'} onClose={close} drawer>
       {receipt ? <div className="receipt">
         <span className="success-icon"><Check size={32} /></span><h3>{receipt.order.code}</h3>
         <p>Estimated collection at {clock(receipt.order.collectionAt)} from {location.name}.</p>
@@ -295,16 +298,16 @@ export function Storefront({ home }: { home: boolean }) {
       </div> : <>
         <Button variant="ghost" className="back-button" onClick={() => setPanel('bag')} disabled={busy}><ArrowLeft size={16} /> Back to bag</Button>
         <div className="pickup-note"><LocateFixed size={20} /><div><strong>Collect at {location.name}</strong><small>{location.address}</small></div></div>
-        <p className="muted">Order as a guest. Have your order reference ready when you collect.</p>
+        <p className="checkout-instructions muted">No account needed. Enter a pickup name and keep your order reference for collection.</p>
         <form onSubmit={submit} className="order-form">
-          <label className="field">Name<input name="name" autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
-          <label className="field">Phone<input name="phone" type="tel" autoComplete="off" required maxLength={22} placeholder="087 000 0000" /></label>
+          <label className="field">Pickup name<input name="name" autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
+          <label className="field">Phone <span>(optional)</span><input name="phone" type="tel" autoComplete="off" maxLength={22} /></label>
           <label className="field">Email <span>(optional)</span><input name="email" type="email" autoComplete="off" maxLength={120} placeholder="demo@example.com" /></label>
           <label className="field">Collection note <span>(optional)</span><textarea name="note" maxLength={240} rows={2} /></label>
-          <div className="pickup-note"><CreditCard size={20} /><div><strong>Demo payment</strong><small>Use fictional details. No card or money is collected.</small></div></div>
+          <p className="muted">Demo checkout uses fictional details and takes no payment.</p>
           <div className="bag-total"><span>Total</span><strong>{money(total)}</strong></div>
           {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
-          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || !location.collectionEnabled} type="submit">{busy ? 'Placing order…' : `Place demo order · ${money(total)}`} <ArrowRight size={17} /></Button>
+          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || !location.collectionEnabled} type="submit">{busy ? 'Placing order…' : `Place demo pickup order · ${money(total)}`} <ArrowRight size={17} /></Button>
         </form>
       </>}
     </Dialog>}

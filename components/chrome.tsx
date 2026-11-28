@@ -31,7 +31,7 @@ export function Footer() {
     <div className="wrap footer-inner">
       <div><Link href="/" aria-label="Angelo’s Pizza home"><img src="/images/logo.png" width="178" height="44" alt="Angelo’s Pizza" /></Link><p>A little slice of heaven.</p></div>
       <div><strong>Find us in Waterford</strong><p>Phoenix Yard Market · Ardkeen Shopping Centre</p><a href="https://angelospizza.ie/">Visit the restaurant website <ArrowUpRight size={13} /></a></div>
-      <div><strong>Demo workspace</strong><p>Independent demonstration. Orders stay in the demo.</p><div className="footer-links"><Link href="/admin/">Admin</Link><Link href="/terminal/">DX8000 simulator</Link></div></div>
+      <div><strong>Demo workspace</strong><p>Independent demonstration. Orders stay in the demo.</p><div className="footer-links"><Link href="/admin/">Staff dashboard</Link><Link href="/terminal/">DX8000 simulator</Link></div></div>
     </div>
   </footer>;
 }
