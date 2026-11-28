@@ -1,0 +1,310 @@
+'use client';
+
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import Link from 'next/link';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
+import { branches as seedBranches, categories, products as seedProducts } from '@/shared/seed.mjs';
+import type { Branch, Order, Product } from '@/shared/types';
+import { api, body, clock, connect, message, money } from './platform';
+import { Footer, Header } from './chrome';
+import { Button } from './ui/button';
+
+type Catalog = { branches: Branch[]; products: Product[] };
+type Line = { id: string; variant?: string; quantity: number };
+type Receipt = { order: Order; trackingToken: string };
+type Panel = 'branch' | 'bag' | 'checkout' | 'product' | null;
+const icons = [Pizza, Pizza, Pizza, Soup, IceCreamBowl, CupSoda];
+const preferred = ['slices-margherita', 'slices-pepperoni', 'slices-meat-eater', 'slices-pesto-spud'];
+const cartKey = (line: Line) => `${line.id}:${line.variant ?? ''}`;
+
+const allergenNames: Record<number, string> = { 1: 'Cereals', 3: 'Eggs', 7: 'Milk', 8: 'Nuts', 10: 'Mustard', 12: 'Sulphur dioxide/sulphites' };
+
+export function Dialog({ label, children, onClose, drawer = false }: {
+  label: string; children: ReactNode; onClose: () => void; drawer?: boolean;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = modal.current;
+    dialog?.showModal();
+    const former = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { dialog?.close(); document.body.style.overflow = former; };
+  }, []);
+  return <dialog ref={modal} className={drawer ? 'dialog drawer' : 'dialog'} aria-label={label}
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="dialog-content">
+      <div className="dialog-head"><h2>{label}</h2><Button variant="ghost" className="icon-button" onClick={onClose} aria-label="Close"><X size={21} /></Button></div>
+      {children}
+    </div>
+  </dialog>;
+}
+
+export function Storefront({ home }: { home: boolean }) {
+  const [catalog, setCatalog] = useState<Catalog>({ branches: seedBranches as Branch[], products: seedProducts as Product[] });
+  const [branch, setBranch] = useState('phoenix');
+  const [cart, setCart] = useState<Line[]>([]);
+  const [hydrated, setHydrated] = useState(false);
+  const [filter, setFilter] = useState('slices');
+  const [query, setQuery] = useState('');
+  const [panel, setPanel] = useState<Panel>(null);
+  const [selected, setSelected] = useState<Product | null>(null);
+  const [variant, setVariant] = useState('');
+  const [notice, setNotice] = useState('');
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogBranch, setCatalogBranch] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const requestKey = useRef<{ key: string; input: string } | null>(null);
+  const requestBusy = useRef(false);
+  const noticeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('angelos-cart') ?? 'null');
+      if (stored && seedBranches.some(({ id }) => id === stored.branch)) {
+        setBranch(stored.branch);
+        if (Array.isArray(stored.lines)) setCart(stored.lines);
+      }
+      const initial = new URLSearchParams(window.location.search).get('category');
+      if (initial && categories.some(({ id }) => id === initial)) setFilter(initial);
+    } catch {}
+    setHydrated(true);
+    return () => { if (noticeTimeout.current) clearTimeout(noticeTimeout.current); };
+  }, []);
+
+  useEffect(() => {
+    if (hydrated) localStorage.setItem('angelos-cart', JSON.stringify({ branch, lines: cart }));
+  }, [cart, branch, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let current = true;
+    let latest = 0;
+    const load = () => {
+      const request = ++latest;
+      api<Catalog>(`/catalog?branch=${encodeURIComponent(branch)}`).then((data) => {
+        if (current && request === latest) {
+          setCatalog(data);
+          setCatalogBranch(branch);
+          setCatalogError('');
+        }
+      }).catch(() => {
+        if (current && request === latest) setCatalogError('The menu service is temporarily offline. Please refresh before checking out.');
+      });
+    };
+    const socket = connect();
+    socket.on('connect', load);
+    socket.on('catalog:changed', load);
+    load();
+    return () => { current = false; socket.disconnect(); };
+  }, [branch, hydrated]);
+
+  const location = catalog.branches.find(({ id }) => id === branch) ?? catalog.branches[0];
+  const bag = cart.flatMap((line) => {
+    const product = catalog.products.find(({ id }) => id === line.id);
+    return product ? [{ ...line, product }] : [];
+  });
+  const count = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const total = bag.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
+  const waitingForMenu = catalogBranch !== branch;
+  const unavailable = bag.some((line) => line.product.available === false) || bag.length !== cart.length;
+  const term = query.trim().toLowerCase();
+  const matching = catalog.products.filter((item) => term ? item.name.toLowerCase().includes(term) : item.category === filter);
+  const visible = home && filter === 'slices' && !term
+    ? preferred.flatMap((id) => matching.filter((item) => item.id === id))
+    : home ? matching.slice(0, 4) : matching;
+
+  function flash(text: string) {
+    if (noticeTimeout.current) clearTimeout(noticeTimeout.current);
+    setNotice(text);
+    noticeTimeout.current = setTimeout(() => setNotice(''), 2600);
+  }
+
+  function setQuantity(line: Line, amount: number) {
+    setCart((current) => {
+      const key = cartKey(line);
+      const old = current.find((entry) => cartKey(entry) === key);
+      const quantity = Math.max(0, Math.min(20, (old?.quantity ?? 0) + amount));
+      if (!old && quantity > 0) return [...current, { ...line, quantity }];
+      return current.flatMap((entry) => cartKey(entry) !== key ? [entry] : quantity ? [{ ...entry, quantity }] : []);
+    });
+  }
+
+  function add(product: Product, option?: string) {
+    if (product.variants.length && !option) {
+      setSelected(product);
+      setVariant(product.variants[0]);
+      setPanel('product');
+      return;
+    }
+    const line = { id: product.id, variant: option, quantity: 1 };
+    if ((cart.find((item) => cartKey(item) === cartKey(line))?.quantity ?? 0) >= 20) {
+      flash('Up to 20 of each item per order');
+      return;
+    }
+    setQuantity(line, 1);
+    setPanel(null);
+    flash(`${product.name} added to your bag`);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (requestBusy.current || !bag.length || waitingForMenu) return;
+    requestBusy.current = true;
+    setBusy(true);
+    setCheckoutError('');
+    const input = new FormData(event.currentTarget);
+    const payload = body({
+      branchId: branch, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
+      customer: {
+        name: input.get('name'), phone: input.get('phone'),
+        email: input.get('email') || undefined, note: input.get('note') || undefined,
+      },
+      paymentMethod: 'demo', quotedTotal: total,
+    });
+    try {
+      const inputHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload)));
+      const fingerprint = Array.from(inputHash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+      if (!requestKey.current) {
+        const pending = sessionStorage.getItem('angelos-checkout-attempt');
+        if (pending) requestKey.current = JSON.parse(pending);
+      }
+      if (requestKey.current?.input !== fingerprint) {
+        requestKey.current = { key: crypto.randomUUID(), input: fingerprint };
+        sessionStorage.setItem('angelos-checkout-attempt', JSON.stringify(requestKey.current));
+      }
+      const result = await api<Receipt>('/orders', {
+        method: 'POST', body: payload, headers: { 'Idempotency-Key': requestKey.current.key },
+      });
+      setReceipt(result);
+      localStorage.setItem('angelos-receipt', JSON.stringify({ code: result.order.code, token: result.trackingToken }));
+      setCart([]);
+      sessionStorage.removeItem('angelos-checkout-attempt');
+      requestKey.current = null;
+    } catch (error) { setCheckoutError(message(error)); }
+    finally { requestBusy.current = false; setBusy(false); }
+  }
+
+  function close() {
+    if (requestBusy.current) return;
+    setPanel(null);
+    setReceipt(null);
+  }
+
+  return <>
+    <Header active={home ? 'home' : 'menu'} count={count} bag={() => setPanel('bag')} branch={branch === 'phoenix' ? 'Phoenix Yard' : 'Ardkeen'} location={() => setPanel('branch')} />
+    <main id="main">
+      {home && <>
+        <section className="hero">
+          <div className="wrap hero-inner">
+            <div className="hero-copy">
+              <p className="eyebrow"><span /> ROMAN PIZZA IN WATERFORD</p>
+              <h1>A little slice<br /><em>of heaven.</em></h1>
+              <p className="hero-description">Roman-style pizza by the slice or the whole pie. Pick your favourites and collect them from Angelo’s in Waterford.</p>
+              <div className="hero-actions">
+                <Button asChild><a href="#menu">Explore the menu <ArrowDown size={17} /></a></Button>
+                <Button variant="outline" onClick={() => setPanel('branch')}><MapPin size={17} /> Choose location</Button>
+              </div>
+            </div>
+            <div className="hero-visual">
+              <div className="hero-image"><img src="/images/hero.webp" alt="Angelo’s pizza topped with basil and shaved cheese" fetchPriority="high" /></div>
+              <div className="hero-stamp"><img src="/images/wings.png" alt="" /><span>ROMA<br />WATERFORD</span></div>
+            </div>
+          </div>
+        </section>
+        <div className="collection-strip">
+          <div className="wrap collection-inner">
+            <div className="collection-location"><span className="collection-icon"><MapPin size={21} /></span><div><small>COLLECTING FROM</small><strong>{location.name}</strong></div></div>
+            <span className="collection-time"><Clock3 size={17} /> {location.collectionEnabled ? `Allow about ${location.leadMinutes} min for demo collection` : 'Collection paused'}</span>
+            <Button variant="ghost" className="change-branch" onClick={() => setPanel('branch')}>Change location <ChevronDown size={16} /></Button>
+          </div>
+        </div>
+      </>}
+      <section className={`wrap menu-section ${home ? '' : 'menu-page'}`} id="menu">
+        <div className="section-head">
+          <div><p className="eyebrow"><span /> THE MENU</p><h2>{home ? 'Find your slice.' : 'The Angelo’s menu.'}</h2></div>
+          {home ? <Link href="/menu/" className="text-link">View full menu <ArrowRight size={18} /></Link> :
+            <Button variant="outline" onClick={() => setPanel('branch')}><MapPin size={16} /> {location.name} <ChevronDown size={15} /></Button>}
+        </div>
+        <div className="menu-tools">
+          <nav className="category-scroller" aria-label="Menu categories">
+            {categories.map(({ id, short }, index) => {
+              const Icon = icons[index];
+              return <button key={id} type="button" className={`category ${filter === id && !term ? 'category-active' : ''}`} aria-pressed={filter === id && !term}
+                onClick={() => { setFilter(id); setQuery(''); }}><Icon size={17} /><span>{short}</span></button>;
+            })}
+          </nav>
+          {!home && <label className="search-field"><Search size={18} /><input value={query} placeholder="Search the menu" onChange={(event) => setQuery(event.target.value)} /></label>}
+        </div>
+        {catalogError && <p className="form-error" role="status">{catalogError}</p>}
+        {visible.length ? <div className="product-grid">
+          {visible.map((item) => <article className="product-card" key={item.id}>
+            <button className={`product-visual product-${item.category}`} onClick={() => { setSelected(item); setVariant(item.variants[0] ?? ''); setPanel('product'); }} aria-label={`View ${item.name} details`}>
+              <img src={item.image} alt={item.name} loading="lazy" width="400" height="400" />
+            </button>
+            <div className="product-info">
+              <small>{categories.find(({ id }) => id === item.category)?.short}</small><h3>{item.name}</h3>
+              <div className="product-bottom"><strong>{money(item.price)}</strong><Button onClick={() => add(item)} disabled={item.available === false} aria-label={`Add ${item.name}`} className="add-button">{item.available === false ? 'Sold out' : <><Plus size={17} /><span>Add</span></>}</Button></div>
+            </div>
+          </article>)}
+        </div> : <div className="empty-state"><Search size={28} /><h3>No menu items found</h3><Button variant="outline" onClick={() => setQuery('')}>Clear search</Button></div>}
+        {home && <div className="menu-more"><Button asChild variant="outline"><Link href={`/menu/?category=${filter}`}>See all {categories.find(({ id }) => id === filter)?.short.toLowerCase()} <ArrowRight size={17} /></Link></Button></div>}
+      </section>
+      {home && <section className="locations"><div className="wrap">
+        <p className="eyebrow"><span /> OUR WATERFORD LOCATIONS</p><h2>Pick up at Angelo’s.</h2>
+        <div className="branch-grid">{catalog.branches.map((item) => <article key={item.id} className="branch-card"><MapPin size={24} /><div><h3>{item.name}</h3><p>{item.address}</p><Button variant="outline" onClick={() => { setBranch(item.id); setPanel('bag'); }}>Collect here <ArrowRight size={16} /></Button></div></article>)}</div>
+      </div></section>}
+    </main>
+    <Footer />
+    {notice && <div className="toast" role="status"><Check size={19} /> {notice}</div>}
+    {panel === 'branch' && <Dialog label="Choose your collection branch" onClose={close}>
+      <p className="muted">Menu prices and availability can vary by branch.</p>
+      <div className="branch-options">{catalog.branches.map((item) => <button key={item.id} className={`branch-option ${item.id === branch ? 'chosen' : ''}`} onClick={() => { setBranch(item.id); close(); }}>
+        <MapPin size={22} /><span><strong>{item.name}</strong><small>{item.address}</small><small>{item.collectionEnabled ? `Allow about ${item.leadMinutes} min for demo collection` : 'Collection paused'}</small></span>{item.id === branch && <Check size={19} />}
+      </button>)}</div>
+    </Dialog>}
+    {panel === 'product' && selected && <Dialog label={selected.name} onClose={close}>
+      <div className="detail-photo"><img src={selected.image} alt={selected.name} /></div>
+      <p className="muted">{categories.find(({ id }) => id === selected.category)?.label}</p>
+      <p>{selected.allergens?.length ? `Published allergens: ${selected.allergens.map((code) => allergenNames[code] ?? code).join(', ')}.` : 'Allergen information is awaiting confirmation.'}</p>
+      {!!selected.variants.length && <label className="field">Flavour<select value={variant} onChange={(event) => setVariant(event.target.value)}>{selected.variants.map((option) => <option key={option}>{option}</option>)}</select></label>}
+      <Button className="wide-button" disabled={selected.available === false} onClick={() => add(selected, variant || undefined)}><Plus size={18} /> {selected.available === false ? 'Sold out' : `Add to bag · ${money(selected.price)}`}</Button>
+    </Dialog>}
+    {panel === 'bag' && <Dialog label="Your bag" onClose={close} drawer>
+      <div className="pickup-note"><MapPin size={20} /><div><strong>{location.name}</strong><small>Collection</small></div><button className="link-button" onClick={() => setPanel('branch')}>Change</button></div>
+      {bag.length ? <>
+        <div className="bag-lines">{bag.map((line) => <article className="bag-line" key={cartKey(line)}>
+          <img src={line.product.image} alt="" /><div><strong>{line.product.name}</strong><small>{categories.find(({ id }) => id === line.product.category)?.short}{line.variant ? ` · ${line.variant}` : ''}</small>{line.product.available === false && <small className="form-error">Unavailable at this branch</small>}
+            <div className="quantity"><button onClick={() => setQuantity(line, -1)} aria-label={`Remove one ${line.product.name}`}><Minus size={15} /></button><span>{line.quantity}</span><button onClick={() => setQuantity(line, 1)} disabled={line.quantity >= 20 || line.product.available === false} aria-label={`Add one ${line.product.name}`}><Plus size={15} /></button></div>
+          </div><b>{money(line.product.price * line.quantity)}</b>
+        </article>)}</div>
+        <div className="bag-total"><span>Subtotal</span><strong>{money(total)}</strong></div>
+        <Button className="wide-button" disabled={waitingForMenu || unavailable || !location.collectionEnabled || !!catalogError} onClick={() => { setCheckoutError(''); setPanel('checkout'); }}>Continue to checkout <ArrowRight size={17} /></Button>
+        {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Remove unavailable items to continue.' : 'Collection is paused at this branch.')}</p>}
+      </> : <div className="empty-state"><ShoppingBag size={31} /><h3>Your bag is empty</h3><p>Add some favourites from the menu.</p><Button onClick={close}>Back to the menu</Button></div>}
+    </Dialog>}
+    {panel === 'checkout' && <Dialog label={receipt ? 'Demo order placed' : 'Collection checkout'} onClose={close} drawer>
+      {receipt ? <div className="receipt">
+        <span className="success-icon"><Check size={32} /></span><h3>{receipt.order.code}</h3>
+        <p>Estimated collection at {clock(receipt.order.collectionAt)} from {location.name}.</p>
+        <p className="muted">Your demo order was sent to the branch’s simulator queue.</p>
+        <Button asChild className="wide-button"><Link href={`/track/#${receipt.order.code}.${receipt.trackingToken}`}>Track your order <ArrowRight size={17} /></Link></Button>
+      </div> : <>
+        <Button variant="ghost" className="back-button" onClick={() => setPanel('bag')} disabled={busy}><ArrowLeft size={16} /> Back to bag</Button>
+        <div className="pickup-note"><LocateFixed size={20} /><div><strong>{location.name}</strong><small>{location.address}</small></div></div>
+        <form onSubmit={submit} className="order-form">
+          <label className="field">Name<input name="name" autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
+          <label className="field">Phone<input name="phone" type="tel" autoComplete="off" required maxLength={22} placeholder="087 000 0000" /></label>
+          <label className="field">Email <span>(optional)</span><input name="email" type="email" autoComplete="off" maxLength={120} placeholder="demo@example.com" /></label>
+          <label className="field">Collection note <span>(optional)</span><textarea name="note" maxLength={240} rows={2} /></label>
+          <div className="pickup-note"><CreditCard size={20} /><div><strong>Demo payment</strong><small>Use fictional details. No card or money is collected.</small></div></div>
+          <div className="bag-total"><span>Total</span><strong>{money(total)}</strong></div>
+          {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
+          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || !location.collectionEnabled} type="submit">{busy ? 'Placing order…' : `Place demo order · ${money(total)}`} <ArrowRight size={17} /></Button>
+        </form>
+      </>}
+    </Dialog>}
+  </>;
+}
