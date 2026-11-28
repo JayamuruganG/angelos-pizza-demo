@@ -21,6 +21,7 @@ const menuDetails = z.object({
   name: z.string().trim().min(2).max(100),
   category: z.enum(categories.map(({ id }) => id)),
   price: menuPrice,
+  description: z.string().trim().max(300).optional(),
 }).strict();
 const rowStatus = z.enum(Object.keys(statuses));
 const orderCode = z.string().regex(/^AP-[A-F0-9]{8}$/);
@@ -102,7 +103,15 @@ export async function createPlatform(env = process.env) {
   const adminName = username.parse(env.ADMIN_USERNAME || 'admin');
 
   if (!(await store.get('branches', pickupBranch.id))) await store.insert('branches', pickupBranch);
-  for (const product of products) if (!(await store.get('products', product.id))) await store.insert('products', product);
+  for (const product of products) {
+    const current = await store.get('products', product.id);
+    if (!current) {
+      await store.insert('products', product);
+    } else if (product.menuEdition && current.menuEdition !== product.menuEdition && !current.deletedAt) {
+      const { id, image, overrides, ...publishedDetails } = product;
+      await store.update('products', id, {}, publishedDetails);
+    }
+  }
   if (!(await store.get('users', 'bootstrap'))) {
     await store.insert('users', {
       id: 'bootstrap', username: adminName, name: 'Restaurant Admin', role: 'admin', active: true,

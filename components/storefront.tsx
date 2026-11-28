@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowLeft, ArrowRight, Check, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
-import { pickupBranch, categories, products as seedProducts } from '@/shared/seed.mjs';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, Utensils, X } from 'lucide-react';
+import { allergenNames, pickupBranch, categories, products as seedProducts } from '@/shared/seed.mjs';
 import type { Branch, Order, Product } from '@/shared/types';
 import { api, body, clock, connect, message, money } from './platform';
 import { Footer, Header } from './chrome';
@@ -15,11 +15,15 @@ type Receipt = { order: Order; trackingToken: string };
 type PaymentStep = { checkoutId: string; paymentToken: string; total: number; branchId: string };
 type PickupDetails = { name?: string; phone?: string; email?: string; note?: string };
 type Panel = 'bag' | 'checkout' | 'product' | null;
-const icons = [Pizza, Pizza, Pizza, Soup, IceCreamBowl, CupSoda];
+const icons = [Pizza, Pizza, Pizza, Soup, Utensils, IceCreamBowl, CupSoda];
 const preferred = ['slices-margherita', 'slices-pepperoni', 'slices-meat-eater', 'slices-pesto-spud'];
 const cartKey = (line: Line) => `${line.id}:${line.variant ?? ''}`;
 
-const allergenNames: Record<number, string> = { 1: 'Cereals', 3: 'Eggs', 7: 'Milk', 8: 'Nuts', 10: 'Mustard', 12: 'Sulphur dioxide/sulphites' };
+const publishedAllergens: Record<number, string> = allergenNames;
+const previewText = (item: Product) => item.description || item.variants.join(', ');
+const detailLabel = (item: Product) => ['slices', 'roman', 'pies'].includes(item.category) ? 'Ingredients' : 'Menu details';
+const optionChanged = (product: Product, option?: string) =>
+  product.variants.length ? !option || !product.variants.includes(option) : option !== undefined;
 
 export function Dialog({ label, children, onClose, drawer = false }: {
   label: string; children: ReactNode; onClose: () => void; drawer?: boolean;
@@ -106,7 +110,7 @@ export function Storefront({ home }: { home: boolean }) {
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = bag.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
   const waitingForMenu = !catalogReady;
-  const unavailable = bag.some((line) => !line.product || line.product.available === false);
+  const unavailable = bag.some((line) => !line.product || line.product.available === false || optionChanged(line.product, line.variant));
   const term = query.trim().toLowerCase();
   const matching = catalog.products.filter((item) => term ? item.name.toLowerCase().includes(term) : item.category === filter);
   const visible = home && filter === 'slices' && !term
@@ -148,7 +152,7 @@ export function Storefront({ home }: { home: boolean }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (requestBusy.current || !bag.length || waitingForMenu) return;
+    if (requestBusy.current || !bag.length || waitingForMenu || unavailable) return;
     requestBusy.current = true;
     setBusy(true);
     setCheckoutError('');
@@ -261,8 +265,9 @@ export function Storefront({ home }: { home: boolean }) {
         {catalogError && <p className="form-error" role="status">{catalogError}</p>}
         {visible.length ? <div className="product-grid">
           {visible.map((item) => <article className="product-card" key={item.id}>
-            <button className={`product-visual product-${item.category}`} onClick={() => { setSelected(item); setVariant(item.variants[0] ?? ''); setPanel('product'); }} aria-label={`View ${item.name} details`}>
-              <img src={item.image} alt={item.name} loading="lazy" width="400" height="400" />
+            <button className={`product-visual product-${item.category}`} onClick={() => { setSelected(item); setVariant(item.variants[0] ?? ''); setPanel('product'); }} aria-label={`View ${item.name} details`} aria-describedby={previewText(item) ? `details-${item.id}` : undefined}>
+              <img src={item.image} alt="" loading="lazy" width="400" height="400" />
+              {previewText(item) && <span className="product-image-details" id={`details-${item.id}`}><strong>{detailLabel(item)}</strong>{previewText(item)}</span>}
             </button>
             <div className="product-info">
               <small>{categories.find(({ id }) => id === item.category)?.short}</small><h3>{item.name}</h3>
@@ -270,7 +275,11 @@ export function Storefront({ home }: { home: boolean }) {
             </div>
           </article>)}
         </div> : <div className="empty-state"><Search size={28} /><h3>No menu items found</h3><Button variant="outline" onClick={() => setQuery('')}>Clear search</Button></div>}
-        {home && <div className="menu-more"><Button asChild variant="outline"><Link href={`/menu/?category=${filter}`}>See all {categories.find(({ id }) => id === filter)?.short.toLowerCase()} <ArrowRight size={17} /></Link></Button></div>}
+        {home ? <div className="menu-more"><Button asChild variant="outline"><Link href={`/menu/?category=${filter}`}>See all {categories.find(({ id }) => id === filter)?.short.toLowerCase()} <ArrowRight size={17} /></Link></Button></div> :
+          <details className="menu-allergens">
+            <summary>Allergen key</summary>
+            <ol>{Object.entries(allergenNames).map(([number, name]) => <li key={number} value={Number(number)}>{name}</li>)}</ol>
+          </details>}
       </section>
       {home && <section className="locations" id="pickup"><div className="wrap">
         <p className="eyebrow"><span /> PICKUP LOCATION</p><h2>Pick up at Angelo’s.</h2>
@@ -283,10 +292,11 @@ export function Storefront({ home }: { home: boolean }) {
     </div>}
     {notice && <div className={`toast ${count > 0 && !panel ? 'toast-above-order' : ''}`} role="status"><Check size={19} /> {notice}</div>}
     {panel === 'product' && selected && <Dialog label={selected.name} onClose={close}>
-      <div className="detail-photo"><img src={selected.image} alt={selected.name} /></div>
+      <div className="detail-photo"><img src={selected.image} alt={selected.image === '/images/wings.png' ? '' : selected.name} /></div>
       <p className="muted">{categories.find(({ id }) => id === selected.category)?.label}</p>
-      <p>{selected.allergens?.length ? `Published allergens: ${selected.allergens.map((code) => allergenNames[code] ?? code).join(', ')}.` : 'Allergen information is awaiting confirmation.'}</p>
-      {!!selected.variants.length && <label className="field">Flavour<select value={variant} onChange={(event) => setVariant(event.target.value)}>{selected.variants.map((option) => <option key={option}>{option}</option>)}</select></label>}
+      {selected.description && <p><strong>{detailLabel(selected)}.</strong> {selected.description}</p>}
+      <p>{selected.allergens?.length ? `Published allergens: ${selected.allergens.map((code) => publishedAllergens[code] ?? code).join(', ')}.` : 'Ask the restaurant about allergens before ordering this item.'}</p>
+      {!!selected.variants.length && <label className="field">Choose an option<select value={variant} onChange={(event) => setVariant(event.target.value)}>{selected.variants.map((option) => <option key={option}>{option}</option>)}</select></label>}
       <Button className="wide-button" disabled={selected.available === false} onClick={() => add(selected, variant || undefined)}><Plus size={18} /> {selected.available === false ? 'Sold out' : `Add to bag · ${money(selected.price)}`}</Button>
     </Dialog>}
     {panel === 'bag' && <Dialog label="Your bag" onClose={close} drawer>
@@ -296,14 +306,14 @@ export function Storefront({ home }: { home: boolean }) {
           const { product } = line;
           if (!product) return <article className="bag-line" key={cartKey(line)}><span /><div><strong>Removed menu item</strong><small>This item is no longer available.</small></div><Button variant="outline" onClick={() => setQuantity(line, -line.quantity)}>Remove</Button></article>;
           return <article className="bag-line" key={cartKey(line)}>
-          <img src={product.image} alt="" /><div><strong>{product.name}</strong><small>{categories.find(({ id }) => id === product.category)?.short}{line.variant ? ` · ${line.variant}` : ''}</small>{product.available === false && <small className="form-error">Unavailable at this branch</small>}
+          <img src={product.image} alt="" /><div><strong>{product.name}</strong><small>{categories.find(({ id }) => id === product.category)?.short}{line.variant ? ` · ${line.variant}` : ''}</small>{product.available === false && <small className="form-error">Unavailable at this branch</small>}{optionChanged(product, line.variant) && <small className="form-error">Remove this item and choose an option from the menu.</small>}
             <div className="quantity"><button onClick={() => setQuantity(line, -1)} aria-label={`Remove one ${product.name}`}><Minus size={15} /></button><span>{line.quantity}</span><button onClick={() => setQuantity(line, 1)} disabled={line.quantity >= 20 || product.available === false} aria-label={`Add one ${product.name}`}><Plus size={15} /></button></div>
           </div><b>{money(product.price * line.quantity)}</b>
         </article>;
         })}</div>
         <div className="bag-total"><span>Subtotal</span><strong>{money(total)}</strong></div>
         <Button className="wide-button" disabled={waitingForMenu || unavailable || !location.collectionEnabled || !!catalogError} onClick={() => { setCheckoutError(''); setPanel('checkout'); }}>Continue as guest <ArrowRight size={17} /></Button>
-        {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Remove unavailable items to continue.' : 'Collection is paused at this branch.')}</p>}
+        {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Update the items in your bag to continue.' : 'Collection is paused at this branch.')}</p>}
       </> : <div className="empty-state"><ShoppingBag size={31} /><h3>Your bag is empty</h3><p>Add some favourites from the menu.</p><Button onClick={close}>Back to the menu</Button></div>}
     </Dialog>}
     {panel === 'checkout' && <Dialog label={receipt ? 'Pickup order confirmed' : payment ? 'Payment' : 'Guest pickup checkout'} onClose={close} drawer>

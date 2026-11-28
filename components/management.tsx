@@ -67,6 +67,7 @@ function menuItemDetails(form: FormData) {
     name: form.get('name'),
     category: form.get('category'),
     price: Math.round(Number(form.get('basePrice')) * 100),
+    description: form.get('description'),
   };
 }
 
@@ -75,6 +76,7 @@ function MenuItemFields({ item }: { item?: Product }) {
     <label className="field">Item name<input name="name" required minLength={2} maxLength={100} defaultValue={item?.name} /></label>
     <label className="field">Category<select name="category" defaultValue={item?.category}>{categories.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
     <label className="field">Base price €<input name="basePrice" type="number" required min="0.01" max="500" step="0.01" defaultValue={item ? (item.price / 100).toFixed(2) : undefined} /></label>
+    <label className="field">Ingredients or menu details <span className="muted">(optional)</span><textarea name="description" maxLength={300} rows={3} defaultValue={item?.description} /></label>
   </>;
 }
 

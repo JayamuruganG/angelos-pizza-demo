@@ -5,6 +5,7 @@ export type Branch = {
 export type Product = {
   id: string; name: string; category: string; price: number; allergens: number[] | null;
   image: string; variants: string[]; overrides: Record<string, { available: boolean; price?: number }>;
+  description?: string;
   available?: boolean;
 };
 export type Status = 'new' | 'accepted' | 'preparing' | 'ready' | 'completed' | 'rejected';

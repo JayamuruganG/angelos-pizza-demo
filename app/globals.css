@@ -100,12 +100,19 @@ img { display: block; max-width: 100%; }
 .search-field svg { flex: none; }
 .product-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 17px; }
 .product-card { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; min-width: 0; }
-.product-visual { display: grid; place-items: center; width: 100%; height: clamp(140px, 15vw, 224px); background: #f4e4d6; overflow: hidden; }
+.product-visual { position: relative; display: grid; place-items: center; width: 100%; height: clamp(140px, 15vw, 224px); background: #f4e4d6; overflow: hidden; }
 .product-card:nth-child(4n+2) .product-visual { background: #fae9e1; }
 .product-card:nth-child(4n+3) .product-visual { background: #f2e6d6; }
 .product-card:nth-child(4n+4) .product-visual { background: #f1e9d9; }
 .product-visual img { width: auto; height: 92%; aspect-ratio: 1; object-fit: contain; transition: transform .22s ease; }
 .product-visual:hover img { transform: scale(1.06); }
+.product-image-details { position: absolute; inset: auto 0 0; padding: 10px 12px; text-align: left; font-size: 13px; line-height: 1.35; color: #fffaf3; background: #2b201d; opacity: 0; transform: translateY(6px); transition: opacity .16s ease, transform .16s ease; pointer-events: none; }
+.product-image-details strong { display: block; margin-bottom: 3px; color: #ffccab; }
+.product-visual:focus-visible { outline-offset: -3px; }
+.product-visual:focus-visible .product-image-details { opacity: 1; transform: none; }
+@media (hover: hover) {
+  .product-visual:hover .product-image-details { opacity: 1; transform: none; }
+}
 .product-info { padding: 15px 16px 16px; }
 .product-info small { font-size: 10px; color: var(--brand-hover); font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
 .product-info h3 { margin: 2px 0 12px; font: 700 clamp(21px, 2.03vw, 26px)/1.1 var(--display); letter-spacing: -.04em; min-height: 1.15em; }
@@ -113,6 +120,9 @@ img { display: block; max-width: 100%; }
 .product-bottom strong { font-size: 17px; }
 .add-button { border-radius: 6px; min-height: 33px; padding-inline: 10px; font-size: 12px; gap: 3px; }
 .menu-more { text-align: center; margin-top: 27px; }
+.menu-allergens { margin-top: 24px; font-size: 14px; color: var(--muted); }
+.menu-allergens summary { width: fit-content; cursor: pointer; color: var(--ink); font-weight: 700; }
+.menu-allergens ol { list-style: decimal; padding-left: 2em; margin-top: 8px; columns: 12em 3; }
 .locations { background: var(--cream); padding-block: 45px 56px; border-top: 1px solid var(--line); }
 .branch-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin-top: 25px; }
 .branch-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; display: flex; gap: 14px; padding: 23px; }

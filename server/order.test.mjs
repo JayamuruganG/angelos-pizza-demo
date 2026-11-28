@@ -8,7 +8,7 @@ import { randomBytes, randomUUID, createHmac } from 'node:crypto';
 import { io } from 'socket.io-client';
 import { createPlatform } from './index.mjs';
 import { createStore } from './store.mjs';
-import { products, trackingBranches } from '../shared/seed.mjs';
+import { menuEdition, products, trackingBranches } from '../shared/seed.mjs';
 
 let folder, platform, address, auth;
 const secret = 'fixture-webhook-key';
@@ -29,6 +29,13 @@ before(async () => {
     await store.insert('branches', oldBranch);
     await store.insert('checkouts', oldCheckout);
     await store.insert('orders', oldOrder);
+    const margherita = products.find(({ id }) => id === 'roman-margherita');
+    await store.insert('products', {
+      ...margherita, price: 690, menuEdition: 'older-menu', description: 'Old menu text',
+      overrides: { phoenix: { available: false } },
+    });
+    const pepperoni = products.find(({ id }) => id === 'roman-pepperoni');
+    await store.insert('products', { ...pepperoni, description: 'Updated in the dashboard' });
   } finally {
     await store.close();
   }
@@ -92,8 +99,25 @@ async function placeOrder({ data, key }) {
 }
 
 test('published menu seed references local images', async () => {
-  assert.equal(products.length, 35);
+  assert.equal(products.length, 40);
   for (const product of products) await access(join('public', product.image));
+});
+
+test('the PDF menu updates existing products while preserving branch overrides and later admin edits', async () => {
+  const result = await call('/catalog');
+  const find = (id) => result.data.products.find((product) => product.id === id);
+  const margherita = find('roman-margherita');
+  assert.equal(margherita.price, 890);
+  assert.equal(margherita.available, false);
+  assert.equal(margherita.menuEdition, menuEdition);
+  assert.match(margherita.description, /Grana Padano/);
+  assert.equal(find('roman-pepperoni').description, 'Updated in the dashboard');
+  assert.equal(find('slices-good-fella').price, 650);
+  assert.equal(find('roman-good-fella').price, 1290);
+  assert.deepEqual(find('dip-garlic').allergens, [3, 7]);
+  assert.deepEqual(find('dip-pesto-mayo').allergens, [3, 7, 8]);
+  assert.equal(find('slices-marinara-7').allergens, null);
+  assert.deepEqual(find('water').variants, ['Still', 'Sparkling']);
 });
 
 test('Phoenix orders charge server prices and synchronize tracking', async (context) => {
