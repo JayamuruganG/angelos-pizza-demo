@@ -102,14 +102,11 @@ export function Storefront({ home }: { home: boolean }) {
   }, [branch, hydrated]);
 
   const location = catalog.branches.find(({ id }) => id === branch) ?? catalog.branches[0];
-  const bag = cart.flatMap((line) => {
-    const product = catalog.products.find(({ id }) => id === line.id);
-    return product ? [{ ...line, product }] : [];
-  });
+  const bag = cart.map((line) => ({ ...line, product: catalog.products.find(({ id }) => id === line.id) }));
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
-  const total = bag.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
+  const total = bag.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
   const waitingForMenu = catalogBranch !== branch;
-  const unavailable = bag.some((line) => line.product.available === false) || bag.length !== cart.length;
+  const unavailable = bag.some((line) => !line.product || line.product.available === false);
   const term = query.trim().toLowerCase();
   const matching = catalog.products.filter((item) => term ? item.name.toLowerCase().includes(term) : item.category === filter);
   const visible = home && filter === 'slices' && !term
@@ -275,11 +272,15 @@ export function Storefront({ home }: { home: boolean }) {
     {panel === 'bag' && <Dialog label="Your bag" onClose={close} drawer>
       <div className="pickup-note"><MapPin size={20} /><div><strong>{location.name}</strong><small>Collection</small></div><button className="link-button" onClick={() => setPanel('branch')}>Change</button></div>
       {bag.length ? <>
-        <div className="bag-lines">{bag.map((line) => <article className="bag-line" key={cartKey(line)}>
-          <img src={line.product.image} alt="" /><div><strong>{line.product.name}</strong><small>{categories.find(({ id }) => id === line.product.category)?.short}{line.variant ? ` · ${line.variant}` : ''}</small>{line.product.available === false && <small className="form-error">Unavailable at this branch</small>}
-            <div className="quantity"><button onClick={() => setQuantity(line, -1)} aria-label={`Remove one ${line.product.name}`}><Minus size={15} /></button><span>{line.quantity}</span><button onClick={() => setQuantity(line, 1)} disabled={line.quantity >= 20 || line.product.available === false} aria-label={`Add one ${line.product.name}`}><Plus size={15} /></button></div>
-          </div><b>{money(line.product.price * line.quantity)}</b>
-        </article>)}</div>
+        <div className="bag-lines">{bag.map((line) => {
+          const { product } = line;
+          if (!product) return <article className="bag-line" key={cartKey(line)}><span /><div><strong>Removed menu item</strong><small>This item is no longer available.</small></div><Button variant="outline" onClick={() => setQuantity(line, -line.quantity)}>Remove</Button></article>;
+          return <article className="bag-line" key={cartKey(line)}>
+          <img src={product.image} alt="" /><div><strong>{product.name}</strong><small>{categories.find(({ id }) => id === product.category)?.short}{line.variant ? ` · ${line.variant}` : ''}</small>{product.available === false && <small className="form-error">Unavailable at this branch</small>}
+            <div className="quantity"><button onClick={() => setQuantity(line, -1)} aria-label={`Remove one ${product.name}`}><Minus size={15} /></button><span>{line.quantity}</span><button onClick={() => setQuantity(line, 1)} disabled={line.quantity >= 20 || product.available === false} aria-label={`Add one ${product.name}`}><Plus size={15} /></button></div>
+          </div><b>{money(product.price * line.quantity)}</b>
+        </article>;
+        })}</div>
         <div className="bag-total"><span>Subtotal</span><strong>{money(total)}</strong></div>
         <Button className="wide-button" disabled={waitingForMenu || unavailable || !location.collectionEnabled || !!catalogError} onClick={() => { setCheckoutError(''); setPanel('checkout'); }}>Continue to checkout <ArrowRight size={17} /></Button>
         {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Remove unavailable items to continue.' : 'Collection is paused at this branch.')}</p>}
@@ -289,11 +290,12 @@ export function Storefront({ home }: { home: boolean }) {
       {receipt ? <div className="receipt">
         <span className="success-icon"><Check size={32} /></span><h3>{receipt.order.code}</h3>
         <p>Estimated collection at {clock(receipt.order.collectionAt)} from {location.name}.</p>
-        <p className="muted">Your demo order was sent to the branch’s simulator queue.</p>
+        <p className="muted">When the order is ready, bring this order reference to {location.address}.</p>
         <Button asChild className="wide-button"><Link href={`/track/#${receipt.order.code}.${receipt.trackingToken}`}>Track your order <ArrowRight size={17} /></Link></Button>
       </div> : <>
         <Button variant="ghost" className="back-button" onClick={() => setPanel('bag')} disabled={busy}><ArrowLeft size={16} /> Back to bag</Button>
-        <div className="pickup-note"><LocateFixed size={20} /><div><strong>{location.name}</strong><small>{location.address}</small></div></div>
+        <div className="pickup-note"><LocateFixed size={20} /><div><strong>Collect at {location.name}</strong><small>{location.address}</small></div></div>
+        <p className="muted">Order as a guest. Have your order reference ready when you collect.</p>
         <form onSubmit={submit} className="order-form">
           <label className="field">Name<input name="name" autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
           <label className="field">Phone<input name="phone" type="tel" autoComplete="off" required maxLength={22} placeholder="087 000 0000" /></label>

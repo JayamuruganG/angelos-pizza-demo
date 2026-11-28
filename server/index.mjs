@@ -16,6 +16,12 @@ const derive = promisify(scrypt);
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const branchId = z.enum(['phoenix', 'ardkeen']);
+const menuPrice = z.number().int().min(1).max(50000);
+const menuDetails = z.object({
+  name: z.string().trim().min(2).max(100),
+  category: z.enum(categories.map(({ id }) => id)),
+  price: menuPrice,
+}).strict();
 const rowStatus = z.enum(Object.keys(statuses));
 const orderCode = z.string().regex(/^AP-[A-F0-9]{8}$/);
 const day = z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
@@ -180,7 +186,7 @@ export async function createPlatform(env = process.env) {
     if (origin && origins.has(origin)) res.set('Access-Control-Allow-Origin', origin);
     if (req.method === 'OPTIONS' && origin && origins.has(origin)) {
       res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
-      res.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+      res.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       return res.sendStatus(204);
     }
     next();
@@ -208,7 +214,7 @@ export async function createPlatform(env = process.env) {
     const selected = branchId.parse(req.query.branch ?? 'phoenix');
     res.json({
       branches: (await store.find('branches')).map(publicBranch),
-      products: (await store.find('products')).map((product) => {
+      products: (await store.find('products')).filter((product) => !product.deletedAt).map((product) => {
         const { overrides, ...publicProduct } = forBranch(product, selected);
         return publicProduct;
       }),
@@ -236,7 +242,7 @@ export async function createPlatform(env = process.env) {
     const items = new Map();
     for (const requested of input.items) {
       const stored = await store.get('products', requested.productId);
-      const product = stored && forBranch(stored, branch.id);
+      const product = stored && !stored.deletedAt && forBranch(stored, branch.id);
       if (!product?.available) throw invalid(409, 'An item in the bag is unavailable. Refresh the menu and try again.');
       if (product.variants.length ? !product.variants.includes(requested.variant) : requested.variant !== undefined) {
         throw invalid(400, `Choose a listed option for ${product.name}.`);
@@ -325,11 +331,28 @@ export async function createPlatform(env = process.env) {
     res.json(staffOrder(updated));
   });
 
-  app.get('/api/ops/products', requireOps, adminOnly, async (_req, res) => res.json(await store.find('products')));
-  app.patch('/api/ops/products/:productId', requireOps, adminOnly, async (req, res) => {
-    const change = z.object({ branchId, available: z.boolean(), price: z.number().int().min(1).max(50000).optional() }).parse(req.body);
+  app.get('/api/ops/products', requireOps, adminOnly, async (_req, res) => {
+    res.json((await store.find('products')).filter((product) => !product.deletedAt));
+  });
+  app.patch('/api/ops/products/:productId/details', requireOps, adminOnly, async (req, res) => {
+    const details = menuDetails.parse(req.body);
     const current = await store.get('products', id.parse(req.params.productId));
-    if (!current) throw invalid(404, 'Menu item not found.');
+    if (!current || current.deletedAt) throw invalid(404, 'Menu item not found.');
+    const result = await store.update('products', current.id, {}, details);
+    io.emit('catalog:changed');
+    res.json(result);
+  });
+  app.delete('/api/ops/products/:productId', requireOps, adminOnly, async (req, res) => {
+    const current = await store.get('products', id.parse(req.params.productId));
+    if (!current || current.deletedAt) throw invalid(404, 'Menu item not found.');
+    await store.update('products', current.id, {}, { deletedAt: new Date().toISOString() });
+    io.emit('catalog:changed');
+    res.json({ deleted: true });
+  });
+  app.patch('/api/ops/products/:productId', requireOps, adminOnly, async (req, res) => {
+    const change = z.object({ branchId, available: z.boolean(), price: menuPrice.optional() }).parse(req.body);
+    const current = await store.get('products', id.parse(req.params.productId));
+    if (!current || current.deletedAt) throw invalid(404, 'Menu item not found.');
     const rule = { available: change.available, ...(change.price === undefined ? {} : { price: change.price }) };
     const result = await store.update('products', current.id, {}, { [`overrides.${change.branchId}`]: rule });
     io.emit('catalog:changed');

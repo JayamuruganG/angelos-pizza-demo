@@ -1,6 +1,6 @@
 # Angelo’s Pizza ordering demo
 
-An independent collection-ordering demonstration for Phoenix Yard Market and Ardkeen Shopping Centre, Waterford. Use fictional customer details. Checkout records a simulated payment and places an order in the demo branch queue.
+An independent collection-ordering demonstration for Phoenix Yard Market and Ardkeen Shopping Centre, Waterford. Use fictional customer details. Customers order as guests and use their order reference to collect at their chosen restaurant. Checkout records a simulated payment and places an order in the demo branch queue.
 
 ## Run locally
 
@@ -50,7 +50,7 @@ Branches store collection hours, lead time, address and assigned terminal ID. Pr
 | `POST /api/session`, `GET /api/session` | Staff or terminal JWT and session validation |
 | `GET/PATCH /api/ops/orders[/:id]` | Role-scoped order queue and transitions |
 | `GET /api/ops/branches`, `PATCH /api/ops/branches/:id` | Collection settings and terminal assignment |
-| `GET /api/ops/products`, `PATCH /api/ops/products/:id` | Branch prices and availability |
+| `GET /api/ops/products`, `PATCH /api/ops/products/:id`, `PATCH /api/ops/products/:id/details`, `DELETE /api/ops/products/:id` | Administrator-only menu management |
 | `GET/POST /api/ops/staff`, `PATCH /api/ops/staff/:id` | Account management |
 | `POST /api/payments/worldline/webhook` | Optional signed test-webhook journal |
 

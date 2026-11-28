@@ -222,7 +222,7 @@ export function Operations({ mode }: { mode: Mode }) {
       </div>}
       {tab === 'overview' && <Overview orders={orders} branches={activeBranch ? branches.filter((item) => item.id === activeBranch) : branches} select={setSelected} />}
       {(tab === 'live' || tab === 'history') && <section className="surface ops-panel"><h2>{tab === 'live' ? `Open orders (${list.length})` : `Closed orders (${list.length})`}</h2><OrdersTable rows={list} branches={branches} select={setSelected} /></section>}
-      {tab === 'menu' && <MenuManager branches={branches} products={products} token={auth} reload={loadManagement} />}
+      {privileges && tab === 'menu' && <MenuManager branches={branches} products={products} token={auth} reload={loadManagement} />}
       {tab === 'branches' && <BranchManager branches={branches} token={auth} reload={loadManagement} />}
       {tab === 'staff' && <StaffManager branches={branches} staff={staff} userId={session.user.id} token={auth} reload={loadManagement} />}
     </div>

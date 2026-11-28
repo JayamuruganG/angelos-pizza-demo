@@ -149,6 +149,39 @@ test('branch menu, pricing, collection and staff controls apply on the server', 
   await call(route, { method: 'PATCH', token: auth.admin, data: { branchId: 'phoenix', available: true } });
 });
 
+test('only admins can edit or delete menu items and guest checkout remains public', async () => {
+  const username = `staff-${randomUUID().slice(0, 8)}`;
+  const staff = await call('/ops/staff', {
+    method: 'POST', token: auth.admin,
+    data: { username, name: 'Test staff', password: 'test-staff-password', role: 'staff', branchId: 'phoenix', active: true },
+  });
+  assert.equal(staff.status, 201);
+  const staffToken = await login(username, 'test-staff-password');
+  const productId = 'slices-margherita';
+  const route = `/ops/products/${productId}`;
+  const details = { name: 'Test Margherita', category: 'slices', price: 550 };
+  for (const token of [undefined, staffToken, auth.phoenix]) {
+    const status = token ? 403 : 401;
+    assert.equal((await call('/ops/products', { token })).status, status);
+    assert.equal((await call(`${route}/details`, { method: 'PATCH', token, data: details })).status, status);
+    assert.equal((await call(route, { method: 'DELETE', token })).status, status);
+  }
+  const changed = await call(`${route}/details`, { method: 'PATCH', token: auth.admin, data: details });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.name, details.name);
+
+  const order = await call('/orders', { method: 'POST', data: checkout('phoenix'), key: randomUUID() });
+  assert.equal(order.status, 201);
+  assert.equal(order.data.order.items[0].name, details.name);
+  assert.equal(order.data.order.items[0].unitPrice, details.price);
+  assert.equal((await call(route, { method: 'DELETE', token: auth.admin })).status, 200);
+  const catalog = await call('/catalog');
+  assert.equal(catalog.data.products.some(({ id }) => id === productId), false);
+  assert.equal((await call('/orders', { method: 'POST', data: checkout('phoenix'), key: randomUUID() })).status, 409);
+  const tracking = await call(`/tracking/${order.data.order.code}`, { token: order.data.trackingToken });
+  assert.equal(tracking.data.items[0].name, details.name);
+});
+
 test('Worldline webhook requires exact signature and deduplicates repeated deliveries', async () => {
   const payload = JSON.stringify({ type: 'payment.captured', payment: { id: randomUUID() } });
   const uri = `${address}/api/payments/worldline/webhook`;

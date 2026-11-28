@@ -13,6 +13,7 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export function MenuManager({ branches, products, token, reload }: Context & { products: Product[] }) {
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const branch = selected || branches[0]?.id || '';
   return <section className="surface ops-panel">
     <h2>Branch menu settings</h2>
@@ -20,17 +21,44 @@ export function MenuManager({ branches, products, token, reload }: Context & { p
       <label className="field">Branch<select value={branch} onChange={(event) => setSelected(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
       <label className="field search-ops">Search<span className="search-field"><Search size={17} /><input placeholder="Menu item" value={query} onChange={(event) => setQuery(event.target.value)} /></span></label>
     </div>
+    <p role="status" className="saved">{announcement}</p>
     <div className="settings-list">{products.filter((entry) => entry.name.toLowerCase().includes(query.trim().toLowerCase())).map((item) =>
-      <MenuRow key={`${item.id}:${branch}`} item={item} branch={branch} token={token} reload={reload} />
+      <MenuRow key={`${item.id}:${branch}`} item={item} branch={branch} token={token} reload={reload} announce={setAnnouncement} />
     )}</div>
   </section>;
 }
 
-function MenuRow({ item, branch, token, reload }: { item: Product; branch: string; token: string; reload: () => Promise<void> }) {
+function MenuRow({ item, branch, token, reload, announce }: { item: Product; branch: string; token: string; reload: () => Promise<void>; announce: (message: string) => void }) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const rule = item.overrides?.[branch];
+  async function changeDetails(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/ops/products/${item.id}/details`, { method: 'PATCH', body: body({
+        name: form.get('name'), category: form.get('category'), price: Math.round(Number(form.get('basePrice')) * 100),
+      }) }, token);
+      setEditing(false);
+      setNotice('Item updated');
+      await reload();
+    } catch (problem) { setError(message(problem)); }
+    finally { setBusy(false); }
+  }
+
+  async function removeItem() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/ops/products/${item.id}`, { method: 'DELETE' }, token);
+      announce(`${item.name} removed from all branches.`);
+      await reload();
+    } catch (problem) { setError(message(problem)); }
+    finally { setBusy(false); }
+  }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -43,14 +71,30 @@ function MenuRow({ item, branch, token, reload }: { item: Product; branch: strin
     } catch (problem) { setError(message(problem)); }
     finally { setBusy(false); }
   }
-  return <form className="settings-row" onSubmit={save}>
+  return <div>
+    <form className="settings-row" onSubmit={save}>
     <div className="setting-item"><img src={item.image} alt="" /><div><strong>{item.name}</strong><small>{categories.find(({ id }) => id === item.category)?.short} · Base {money(item.price)}</small></div></div>
     <label className="field inline-price"><span>Override €</span><input name="price" type="number" min="0.01" max="500" step="0.01" placeholder={`${item.price / 100}`} defaultValue={rule?.price === undefined ? '' : (rule.price / 100).toFixed(2)} /></label>
     <label className="check-field"><input type="checkbox" name="available" defaultChecked={rule?.available ?? true} /> Available</label>
     <Button variant="outline" disabled={busy || !branch} type="submit">Save</Button>
+    </form>
+    <div className="order-actions">
+      <Button variant="outline" disabled={busy} onClick={() => { setEditing(!editing); setConfirmDelete(false); setError(''); }} aria-label={`Edit ${item.name}`}>{editing ? 'Close editor' : 'Edit item'}</Button>
+      <Button variant="outline" disabled={busy} onClick={() => { setConfirmDelete(true); setEditing(false); setError(''); }} aria-label={`Delete ${item.name}`}>Delete item</Button>
+    </div>
+    {editing && <form className="order-form staff-editor" onSubmit={changeDetails}>
+      <label className="field">Item name<input name="name" required minLength={2} maxLength={100} defaultValue={item.name} /></label>
+      <label className="field">Category<select name="category" defaultValue={item.category}>{categories.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label className="field">Base price €<input name="basePrice" type="number" required min="0.01" max="500" step="0.01" defaultValue={(item.price / 100).toFixed(2)} /></label>
+      <Button disabled={busy} type="submit">Save item</Button>
+    </form>}
+    {confirmDelete && <div className="staff-editor">
+      <p>Delete {item.name} from every branch? Existing orders keep their original items.</p>
+      <div className="order-actions"><Button disabled={busy} onClick={removeItem}>Delete from menu</Button><Button disabled={busy} variant="outline" onClick={() => setConfirmDelete(false)}>Cancel</Button></div>
+    </div>}
     {notice && <span role="status" className="saved"><Check size={15} /> {notice}</span>}
     {error && <p role="alert" className="form-error">{error}</p>}
-  </form>;
+  </div>;
 }
 
 export function BranchManager({ branches, token, reload }: Context) {
