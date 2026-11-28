@@ -73,6 +73,14 @@ const checkout = (branchId) => ({
   customer: { name: 'Test Customer', phone: '087 000 0000' }, paymentMethod: 'demo',
 });
 
+async function placeOrder({ data, key }) {
+  const start = await call('/orders', { method: 'POST', data, key });
+  if (start.status !== 200 && start.status !== 201) return start;
+  return call(`/checkout/${start.data.checkoutId}/payment`, {
+    method: 'POST', token: start.data.paymentToken, data: { outcome: 'approved' },
+  });
+}
+
 test('published menu seed references local images', async () => {
   assert.equal(products.length, 35);
   for (const product of products) await access(join('public', product.image));
@@ -91,9 +99,9 @@ test('both branches isolate orders, charge server prices and synchronize trackin
   const ardkeenEvent = nextEvent(ardkeen, 'orders:changed');
   const key = randomUUID();
   const [initial, retry, second] = await Promise.all([
-    call('/orders', { method: 'POST', data: checkout('phoenix'), key }),
-    call('/orders', { method: 'POST', data: checkout('phoenix'), key }),
-    call('/orders', { method: 'POST', data: checkout('ardkeen'), key: randomUUID() }),
+    placeOrder({ data: checkout('phoenix'), key }),
+    placeOrder({ data: checkout('phoenix'), key }),
+    placeOrder({ data: checkout('ardkeen'), key: randomUUID() }),
   ]);
   assert.deepEqual([initial.status, retry.status].sort(), [200, 201]);
   assert.equal(initial.data.order.code, retry.data.order.code);
@@ -109,7 +117,7 @@ test('both branches isolate orders, charge server prices and synchronize trackin
   assert.equal((await call('/ops/orders?branch=phoenix', { token: auth.ardkeen })).status, 403);
   assert.equal((await call('/ops/orders', { token: auth.ardkeen })).data.some(({ code }) => code === initial.data.order.code), false);
   assert.equal((await call(`/ops/orders/${initial.data.order.id}`, { token: auth.ardkeen, method: 'PATCH', data: { status: 'accepted' } })).status, 404);
-  const conflict = await call('/orders', { method: 'POST', data: checkout('ardkeen'), key });
+  const conflict = await placeOrder({ data: checkout('ardkeen'), key });
   assert.equal(conflict.status, 409);
   assert.equal((await call(`/tracking/${initial.data.order.code}`)).status, 404);
 
@@ -138,13 +146,13 @@ test('branch menu, pricing, collection and staff controls apply on the server', 
   const setting = { branchId: 'phoenix', available: false, price: 525 };
   assert.equal((await call(route, { method: 'PATCH', token: auth.phoenix, data: setting })).status, 403);
   assert.equal((await call(route, { method: 'PATCH', token: auth.admin, data: setting })).status, 200);
-  assert.equal((await call('/orders', { method: 'POST', data: checkout('phoenix'), key: randomUUID() })).status, 409);
+  assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
   await call(route, { method: 'PATCH', token: auth.admin, data: { ...setting, available: true } });
   const [phoenix, ardkeen] = await Promise.all(['phoenix', 'ardkeen'].map((branch) => call(`/catalog?branch=${branch}`)));
   assert.deepEqual([phoenix, ardkeen].map((result) => result.data.products.find(({ id }) => id === 'slices-margherita').price), [525, 490]);
   const setup = (await call('/ops/branches', { token: auth.admin })).data.find(({ id }) => id === 'phoenix');
   await call('/ops/branches/phoenix', { method: 'PATCH', token: auth.admin, data: { ...setup, collectionEnabled: false } });
-  assert.equal((await call('/orders', { method: 'POST', data: checkout('phoenix'), key: randomUUID() })).status, 409);
+  assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
   await call('/ops/branches/phoenix', { method: 'PATCH', token: auth.admin, data: setup });
   await call(route, { method: 'PATCH', token: auth.admin, data: { branchId: 'phoenix', available: true } });
 });
@@ -172,16 +180,41 @@ test('only admins can edit or delete menu items and guest checkout remains publi
   assert.equal(changed.data.name, details.name);
 
   const guest = { ...checkout('phoenix'), customer: { name: 'Guest Customer' } };
-  const order = await call('/orders', { method: 'POST', data: guest, key: randomUUID() });
+  const order = await placeOrder({ data: guest, key: randomUUID() });
   assert.equal(order.status, 201);
   assert.equal(order.data.order.items[0].name, details.name);
   assert.equal(order.data.order.items[0].unitPrice, details.price);
   assert.equal((await call(route, { method: 'DELETE', token: auth.admin })).status, 200);
   const catalog = await call('/catalog');
   assert.equal(catalog.data.products.some(({ id }) => id === productId), false);
-  assert.equal((await call('/orders', { method: 'POST', data: checkout('phoenix'), key: randomUUID() })).status, 409);
+  assert.equal((await placeOrder({ data: checkout('phoenix'), key: randomUUID() })).status, 409);
   const tracking = await call(`/tracking/${order.data.order.code}`, { token: order.data.trackingToken });
   assert.equal(tracking.data.items[0].name, details.name);
+});
+
+test('payment must succeed before creating an order or issuing a pickup reference', async () => {
+  const key = randomUUID();
+  const start = await call('/orders', { method: 'POST', data: { ...checkout('ardkeen'), items: [{ productId: 'slices-pepperoni', quantity: 2 }] }, key });
+  assert.equal(start.status, 201);
+  assert.equal(start.data.total, 1180);
+  assert.equal(start.data.order, undefined);
+  const payment = `/checkout/${start.data.checkoutId}/payment`;
+  const approve = { method: 'POST', data: { outcome: 'approved' } };
+  assert.equal((await call(payment, approve)).status, 404);
+  const declined = await call(payment, {
+    method: 'POST', token: start.data.paymentToken, data: { outcome: 'declined' },
+  });
+  assert.equal(declined.status, 402);
+  const before = await call('/ops/orders?branch=ardkeen', { token: auth.ardkeen });
+  assert.equal(before.data.some((entry) => entry.id === key), false);
+
+  const success = await call(payment, { ...approve, token: start.data.paymentToken });
+  assert.equal(success.status, 201);
+  assert.equal(success.data.order.payment.state, 'demo_paid');
+  assert.match(success.data.order.code, /^AP-[A-F0-9]{8}$/);
+  const retry = await call(payment, { ...approve, token: start.data.paymentToken });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.order.code, success.data.order.code);
 });
 
 test('Worldline webhook requires exact signature and deduplicates repeated deliveries', async () => {

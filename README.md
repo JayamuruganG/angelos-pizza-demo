@@ -1,6 +1,6 @@
 # Angelo’s Pizza ordering demo
 
-An independent collection-ordering demonstration for Phoenix Yard Market and Ardkeen Shopping Centre, Waterford. Use fictional customer details. Customers order as guests with a pickup name and use their order reference to collect at their chosen restaurant. Phone and email are optional. Administrators can open the menu editor directly at `/admin/?view=menu`. Checkout records a simulated payment and places an order in the demo branch queue.
+An independent collection-ordering demonstration for Phoenix Yard Market and Ardkeen Shopping Centre, Waterford. Use fictional customer details. Customers order as guests with a pickup name and use their order reference to collect at their chosen restaurant. Phone and email are optional. Administrators can open the menu editor directly at `/admin/?view=menu`. Guest checkout opens a separate test payment step. Only approved payments create an order, issue a pickup reference, and send the order to the branch queue for preparation.
 
 ## Run locally
 
@@ -46,7 +46,7 @@ Branches store collection hours, lead time, address and assigned terminal ID. Pr
 | API | Use |
 | --- | --- |
 | `GET /api/catalog?branch=…`, `GET /api/health` | Branch menu and health |
-| `POST /api/orders`, `GET /api/tracking/:code` | Idempotent checkout and private tracking |
+| `POST /api/orders`, `POST /api/checkout/:checkoutId/payment`, `GET /api/tracking/:code` | Start checkout, approve or decline a test payment, and track confirmed orders |
 | `POST /api/session`, `GET /api/session` | Staff or terminal JWT and session validation |
 | `GET/PATCH /api/ops/orders[/:id]` | Role-scoped order queue and transitions |
 | `GET /api/ops/branches`, `PATCH /api/ops/branches/:id` | Collection settings and terminal assignment |

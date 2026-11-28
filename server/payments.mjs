@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const demoPayments = {
-  async authorize({ orderId }) {
+  async authorize({ orderId, outcome }) {
+    if (outcome !== 'approved') return null;
     return { state: 'demo_paid', reference: `demo_${orderId}` };
   },
 };

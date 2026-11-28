@@ -2,7 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { Server } from 'socket.io';
 import { createServer } from 'node:http';
-import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, createHash, createHmac, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -121,10 +121,10 @@ export async function createPlatform(env = process.env) {
   }
 
   const throttles = new Map();
-  function rateLimit(max, windowMs) {
+  function rateLimit(max, windowMs, scope) {
     return (req, res, next) => {
       const now = Date.now();
-      const key = `${req.path}:${req.ip}`;
+      const key = `${scope ?? req.path}:${req.ip}`;
       if (throttles.size > 10_000) {
         for (const [stored, entry] of throttles) if (entry.until < now) throttles.delete(stored);
         if (throttles.size > 10_000) return res.status(429).json({ error: 'Too many requests. Try again shortly.' });
@@ -227,15 +227,17 @@ export async function createPlatform(env = process.env) {
     io.to(`tracking:${order.trackToken}`).emit('order:status', publicOrder(staffOrder(order)));
   }
 
-  app.post('/api/orders', rateLimit(45, 60000), async (req, res) => {
-    const key = z.uuid().parse(req.get('idempotency-key'));
-    const input = orderSchema.parse(req.body);
-    const fingerprint = hash(JSON.stringify(input));
-    const prior = await store.get('orders', key);
-    if (prior) {
-      if (prior.fingerprint !== fingerprint) throw invalid(409, 'This checkout identifier belongs to a different order.');
-      return res.json({ order: publicOrder(staffOrder(prior)), trackingToken: prior.trackToken });
-    }
+  const checkoutToken = ({ id, fingerprint }) => createHmac('sha256', jwtKey)
+    .update(`checkout:${id}:${fingerprint}`).digest('base64url');
+
+  function paymentStep(checkout) {
+    return {
+      checkoutId: checkout.id, paymentToken: checkoutToken(checkout),
+      total: checkout.total, branchId: checkout.input.branchId, mode: 'demo',
+    };
+  }
+
+  async function priceCheckout(input) {
     const branch = await store.get('branches', input.branchId);
     const now = new Date();
     const eta = collectionAt(branch, now);
@@ -258,7 +260,45 @@ export async function createPlatform(env = process.env) {
     const lines = [...items.values()];
     const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
     if (input.quotedTotal !== undefined && input.quotedTotal !== total) throw invalid(409, 'Menu prices changed. Refresh your bag total and try again.');
-    const payment = await demoPayments.authorize({ orderId: key, amount: total, currency: 'EUR' });
+    return { branch, now, eta, lines, total };
+  }
+
+  app.post('/api/orders', rateLimit(45, 60000), async (req, res) => {
+    const key = z.uuid().parse(req.get('idempotency-key'));
+    const input = orderSchema.parse(req.body);
+    const fingerprint = hash(JSON.stringify(input));
+    let checkout = await store.get('checkouts', key);
+    if (!checkout) {
+      const { total } = await priceCheckout(input);
+      checkout = {
+        id: key, fingerprint, input: { ...input, quotedTotal: total }, total,
+        expiresAt: new Date(Date.now() + 15 * 60_000),
+      };
+      if (await store.insert('checkouts', checkout)) return res.status(201).json(paymentStep(checkout));
+      checkout = await store.get('checkouts', key);
+    }
+    if (!checkout || checkout.fingerprint !== fingerprint) throw invalid(409, 'This checkout identifier belongs to a different order.');
+    if (new Date(checkout.expiresAt).getTime() <= Date.now()) throw invalid(410, 'This checkout expired. Restart checkout to continue.');
+    res.json(paymentStep(checkout));
+  });
+
+  app.post('/api/checkout/:checkoutId/payment', rateLimit(45, 60000, '/checkout/payment'), async (req, res) => {
+    const key = z.uuid().parse(req.params.checkoutId);
+    const supplied = req.get('authorization')?.replace(/^Bearer /, '');
+    const checkout = await store.get('checkouts', key);
+    const proof = checkout && checkoutToken(checkout);
+    if (!proof || !supplied || !/^[A-Za-z0-9_-]{43}$/.test(supplied) ||
+        !timingSafeEqual(Buffer.from(supplied), Buffer.from(proof))) {
+      throw invalid(404, 'This payment session could not be found.');
+    }
+    const prior = await store.get('orders', key);
+    if (prior) return res.json({ order: publicOrder(staffOrder(prior)), trackingToken: prior.trackToken });
+    if (new Date(checkout.expiresAt).getTime() <= Date.now()) throw invalid(410, 'This checkout expired. Restart checkout to continue.');
+    const { outcome } = z.object({ outcome: z.enum(['approved', 'declined']) }).strict().parse(req.body);
+    const { input, fingerprint } = checkout;
+    const { branch, now, eta, lines, total } = await priceCheckout(input);
+    const payment = await demoPayments.authorize({ orderId: key, outcome });
+    if (!payment) throw invalid(402, 'The test payment was declined. You can try again.');
     const createdAt = now.toISOString();
     const order = {
       id: key, code: `AP-${randomBytes(4).toString('hex').toUpperCase()}`, branchId: branch.id,

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Clock3, CreditCard, CupSoda, IceCreamBowl, LocateFixed, MapPin, Minus, Pizza, Plus, Search, ShoppingBag, Soup, X } from 'lucide-react';
 import { branches as seedBranches, categories, products as seedProducts } from '@/shared/seed.mjs';
 import type { Branch, Order, Product } from '@/shared/types';
 import { api, body, clock, connect, message, money } from './platform';
@@ -12,6 +12,8 @@ import { Button } from './ui/button';
 type Catalog = { branches: Branch[]; products: Product[] };
 type Line = { id: string; variant?: string; quantity: number };
 type Receipt = { order: Order; trackingToken: string };
+type PaymentStep = { checkoutId: string; paymentToken: string; total: number; branchId: string };
+type PickupDetails = { name?: string; phone?: string; email?: string; note?: string };
 type Panel = 'branch' | 'bag' | 'checkout' | 'product' | null;
 const icons = [Pizza, Pizza, Pizza, Soup, IceCreamBowl, CupSoda];
 const preferred = ['slices-margherita', 'slices-pepperoni', 'slices-meat-eater', 'slices-pesto-spud'];
@@ -56,6 +58,8 @@ export function Storefront({ home }: { home: boolean }) {
   const [checkoutError, setCheckoutError] = useState('');
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [payment, setPayment] = useState<PaymentStep | null>(null);
+  const [pickup, setPickup] = useState<PickupDetails>({});
   const requestKey = useRef<{ key: string; input: string } | null>(null);
   const requestBusy = useRef(false);
   const noticeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -153,13 +157,11 @@ export function Storefront({ home }: { home: boolean }) {
     setBusy(true);
     setCheckoutError('');
     const input = new FormData(event.currentTarget);
+    const details = Object.fromEntries([...input].filter(([, value]) => String(value).trim())) as PickupDetails;
+    setPickup(details);
     const payload = body({
       branchId: branch, items: cart.map(({ id, quantity, variant: option }) => ({ productId: id, quantity, variant: option })),
-      customer: {
-        name: input.get('name'), phone: input.get('phone') || undefined,
-        email: input.get('email') || undefined, note: input.get('note') || undefined,
-      },
-      paymentMethod: 'demo', quotedTotal: total,
+      customer: details, paymentMethod: 'demo', quotedTotal: total,
     });
     try {
       const inputHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload)));
@@ -172,15 +174,40 @@ export function Storefront({ home }: { home: boolean }) {
         requestKey.current = { key: crypto.randomUUID(), input: fingerprint };
         sessionStorage.setItem('angelos-checkout-attempt', JSON.stringify(requestKey.current));
       }
-      const result = await api<Receipt>('/orders', {
+      setPayment(await api<PaymentStep>('/orders', {
         method: 'POST', body: payload, headers: { 'Idempotency-Key': requestKey.current.key },
-      });
+      }));
+    } catch (error) { handleCheckoutError(error); }
+    finally { requestBusy.current = false; setBusy(false); }
+  }
+
+  function handleCheckoutError(error: unknown) {
+    const code = (error as { status?: number })?.status;
+    if (code === 410 || code === 409) {
+      sessionStorage.removeItem('angelos-checkout-attempt');
+      requestKey.current = null;
+      setPayment(null);
+    }
+    setCheckoutError(message(error));
+  }
+
+  async function pay(outcome: 'approved' | 'declined') {
+    if (!payment || requestBusy.current) return;
+    requestBusy.current = true;
+    setBusy(true);
+    setCheckoutError('');
+    try {
+      const result = await api<Receipt>(`/checkout/${payment.checkoutId}/payment`, {
+        method: 'POST', body: body({ outcome }),
+      }, payment.paymentToken);
       setReceipt(result);
+      setPayment(null);
+      setPickup({});
       localStorage.setItem('angelos-receipt', JSON.stringify({ code: result.order.code, token: result.trackingToken }));
       setCart([]);
       sessionStorage.removeItem('angelos-checkout-attempt');
       requestKey.current = null;
-    } catch (error) { setCheckoutError(message(error)); }
+    } catch (error) { handleCheckoutError(error); }
     finally { requestBusy.current = false; setBusy(false); }
   }
 
@@ -188,6 +215,7 @@ export function Storefront({ home }: { home: boolean }) {
     if (requestBusy.current) return;
     setPanel(null);
     setReceipt(null);
+    setPayment(null);
   }
 
   return <>
@@ -289,25 +317,32 @@ export function Storefront({ home }: { home: boolean }) {
         {(unavailable || !location.collectionEnabled || catalogError) && <p className="form-error">{catalogError || (unavailable ? 'Remove unavailable items to continue.' : 'Collection is paused at this branch.')}</p>}
       </> : <div className="empty-state"><ShoppingBag size={31} /><h3>Your bag is empty</h3><p>Add some favourites from the menu.</p><Button onClick={close}>Back to the menu</Button></div>}
     </Dialog>}
-    {panel === 'checkout' && <Dialog label={receipt ? 'Demo order placed' : 'Guest pickup checkout'} onClose={close} drawer>
+    {panel === 'checkout' && <Dialog label={receipt ? 'Pickup order confirmed' : payment ? 'Payment' : 'Guest pickup checkout'} onClose={close} drawer>
       {receipt ? <div className="receipt">
         <span className="success-icon"><Check size={32} /></span><h3>{receipt.order.code}</h3>
         <p>Estimated collection at {clock(receipt.order.collectionAt)} from {location.name}.</p>
-        <p className="muted">When the order is ready, bring this order reference to {location.address}.</p>
+        <p className="muted">Collect when tracking shows <strong>Ready for collection</strong>. Bring this order reference to {location.address}.</p>
         <Button asChild className="wide-button"><Link href={`/track/#${receipt.order.code}.${receipt.trackingToken}`}>Track your order <ArrowRight size={17} /></Link></Button>
-      </div> : <>
+      </div> : payment ? <>
+        <Button variant="ghost" className="back-button" onClick={() => { setPayment(null); setCheckoutError(''); }} disabled={busy}><ArrowLeft size={16} /> Back to pickup details</Button>
+        <div className="pickup-note"><CreditCard size={20} /><div><strong>Test payment</strong><small>This test payment takes no money or card details.</small></div></div>
+        <p className="checkout-instructions muted">After payment, you’ll get a pickup reference and can track when your order is ready at {location.name}.</p>
+        <div className="bag-total"><span>Total</span><strong>{money(payment.total)}</strong></div>
+        {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
+        <Button className="wide-button" disabled={busy} onClick={() => pay('approved')}>{busy ? 'Checking payment…' : `Pay ${money(payment.total)} (test)`} <ArrowRight size={17} /></Button>
+        <Button variant="ghost" className="wide-button" disabled={busy} onClick={() => pay('declined')}>Simulate declined payment</Button>
+      </> : <>
         <Button variant="ghost" className="back-button" onClick={() => setPanel('bag')} disabled={busy}><ArrowLeft size={16} /> Back to bag</Button>
         <div className="pickup-note"><LocateFixed size={20} /><div><strong>Collect at {location.name}</strong><small>{location.address}</small></div></div>
         <p className="checkout-instructions muted">No account needed. Enter a pickup name and keep your order reference for collection.</p>
         <form onSubmit={submit} className="order-form">
-          <label className="field">Pickup name<input name="name" autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
-          <label className="field">Phone <span>(optional)</span><input name="phone" type="tel" autoComplete="off" maxLength={22} /></label>
-          <label className="field">Email <span>(optional)</span><input name="email" type="email" autoComplete="off" maxLength={120} placeholder="demo@example.com" /></label>
-          <label className="field">Collection note <span>(optional)</span><textarea name="note" maxLength={240} rows={2} /></label>
-          <p className="muted">Demo checkout uses fictional details and takes no payment.</p>
+          <label className="field">Pickup name<input name="name" defaultValue={pickup.name} autoComplete="off" required minLength={2} maxLength={80} placeholder="Demo customer" /></label>
+          <label className="field">Phone <span>(optional)</span><input name="phone" defaultValue={pickup.phone} type="tel" autoComplete="off" maxLength={22} /></label>
+          <label className="field">Email <span>(optional)</span><input name="email" defaultValue={pickup.email} type="email" autoComplete="off" maxLength={120} placeholder="demo@example.com" /></label>
+          <label className="field">Collection note <span>(optional)</span><textarea name="note" defaultValue={pickup.note} maxLength={240} rows={2} /></label>
           <div className="bag-total"><span>Total</span><strong>{money(total)}</strong></div>
           {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
-          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || !location.collectionEnabled} type="submit">{busy ? 'Placing order…' : `Place demo pickup order · ${money(total)}`} <ArrowRight size={17} /></Button>
+          <Button className="wide-button" disabled={busy || waitingForMenu || unavailable || !location.collectionEnabled} type="submit">{busy ? 'Opening payment…' : `Continue to payment · ${money(total)}`} <ArrowRight size={17} /></Button>
         </form>
       </>}
     </Dialog>}

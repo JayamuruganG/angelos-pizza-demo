@@ -86,7 +86,7 @@ export function Tracking() {
           <h2>Order summary</h2>
           {order.items.map((item) => <div className="summary-line" key={`${item.productId}:${item.variant}`}><span>{item.quantity} × {item.name}{item.variant && <small>{item.variant}</small>}</span><b>{money(item.unitPrice * item.quantity)}</b></div>)}
           <div className="bag-total"><span>Total</span><strong>{money(order.total)}</strong></div>
-          <p className="muted">Demo payment recorded</p>
+          <p className="muted">Test payment confirmed</p>
           <p>{location?.address}</p>
         </section>
       </div>}

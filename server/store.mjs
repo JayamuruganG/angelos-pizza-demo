@@ -6,7 +6,7 @@ export async function createStore({ uri, file }) {
   if (uri) {
     const connection = await mongoose.createConnection(uri, { serverSelectionTimeoutMS: 8000 }).asPromise();
     const models = {};
-    for (const name of ['branches', 'products', 'users', 'orders', 'payment_events']) {
+    for (const name of ['branches', 'products', 'users', 'orders', 'checkouts', 'payment_events']) {
       const schema = new mongoose.Schema({
         _id: String, code: String, branchId: String, createdAt: String, username: String,
       }, { strict: false, versionKey: false, minimize: false });
@@ -15,6 +15,10 @@ export async function createStore({ uri, file }) {
         schema.index({ branchId: 1, createdAt: -1 });
       }
       if (name === 'users') schema.index({ username: 1 }, { unique: true });
+      if (name === 'checkouts') {
+        schema.add({ expiresAt: Date });
+        schema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
+      }
       models[name] = connection.model(name, schema, name);
       await models[name].init();
     }
